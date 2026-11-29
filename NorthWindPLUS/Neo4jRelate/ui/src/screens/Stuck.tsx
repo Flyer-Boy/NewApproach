@@ -211,7 +211,7 @@ export default function Stuck({ drafts }: { drafts: boolean }) {
                   <Text fontSize="sm" color="fg.muted">Unblocks {p.unblocks.join(", ")}</Text>
                 </Box>
                 <HStack>
-                  <Badge>est. {money(p.estimatedCost)}</Badge><Badge>needs {p.approvalLevel}</Badge>
+                  <Badge>est. {money(p.estimatedCost)}</Badge><Badge>goes to {p.approvalLevel}</Badge>
                   <Button size="xs" variant={c.include ? "outline" : "solid"} onClick={() => set(p.supplierId, { include: !c.include })}>
                     {c.include ? "Leave out" : "Include"}
                   </Button>

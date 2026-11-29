@@ -1,5 +1,5 @@
 """
-Offline tests of the Procurement Assistant agent and its web-UI path (model v2.3.3): no Anthropic API, no Neo4j Aura.
+Offline tests of the Procurement Assistant agent and its web-UI path (model v2.3.4): no Anthropic API, no Neo4j Aura.
 Aura is replaced by relate holding a small procurement graph (tests/toy_procurement.py); a scripted client stands in
 for Claude. The governed Cypher runs as written, minus the APOC lock lines (relate has no APOC).
 

@@ -27,7 +27,7 @@ it: nothing is coming for Chang.
 TOY_STUCK = """
 CREATE
   (open:OrderStatusOpeN {Status:"Open"}), (ful:OrderStatusFulfilleD {Status:"Fulfilled"}),
-  (newpos:NewPoS {Name:"NewPoS"}), (avail:ProductStatusAvailablE {Status:"Available"}),
+  (newpos:NewPoS {Name:"NewPoS"}), (:PriorityPoS {Name:"PriorityPoS"}), (avail:ProductStatusAvailablE {Status:"Available"}),
   (s1:Supplier {SupplierID:"1", CompanyName:"Exotic Liquids"}), (s2:Supplier {SupplierID:"2", CompanyName:"New Orleans Cajun Delights"}),
   (chai:Product {ProductID:"1", ProductName:"Chai", UnitPrice:10.0}),
   (chang:Product {ProductID:"2", ProductName:"Chang", UnitPrice:20.0}),

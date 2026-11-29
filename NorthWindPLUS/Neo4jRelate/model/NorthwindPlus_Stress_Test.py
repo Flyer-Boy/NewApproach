@@ -29,7 +29,8 @@ summary (executions, retries, errors, achieved rate).
 All six loops are now implemented -- the full pipeline can run concurrently:
     customer-order    -- creates one random Open Customer Order with 1-11 lines
     po-creation       -- creates one PO per Supplier currently below restock threshold
-    po-vetting        -- L1/L2/L3 approve/reject/passthrough + rejected-PO resubmission
+    po-vetting        -- L1/L2/L3 approve/reject/passthrough + rejected-PO resubmission;
+                          v2.3.4: L3 approves priority POs first, whatever their cost
     rfq-vetting       -- Buyer submits PO to Supplier, Supplier submits RFQ,
                           Buyer approves/rejects/resubmits the RFQ
     warehouse-finance -- Warehouse Clerk receives a delivered PO's items (updates
@@ -243,6 +244,10 @@ def iterate_customer_order(driver: Driver, stats: RunStats, database: str) -> No
 # all. This loop won't invent one -- such a PO will simply never appear
 # eligible for any action and will sit in NewPoS indefinitely, same as it
 # would in a single run of the base script.
+#
+# v2.3.4: a priority PO (raised by a person to free stuck Customer Orders) never enters NewPoS. It waits in PriorityPoS,
+# and l3_approve_priority approves it at Level 3 directly, whatever its cost -- so the known gap above doesn't apply to it.
+# L3 always approves a priority PO in the simulation, and before any other vetting action (see run_weighted_action).
 
 @dataclass
 class VettingAction:
@@ -250,6 +255,9 @@ class VettingAction:
     weight: int
     eligibility_query: str   # returns a single EligibleCount column
     execute_query: str       # performs the mutation; returns PONumber (+ extra columns)
+    # v2.3.4: counts the priority POs (those with PRIORITY_FOR) this action could take now. When any action of a loop has
+    # priority work, the loop chooses among those actions only, and each one's execute_query picks a priority PO first.
+    priority_query: str = ""
 
 
 def _po_level_eligibility(level: str, extra_match: str, extra_where: str, cost_condition: str) -> str:
@@ -271,7 +279,32 @@ _L2_NOT_VETTED = "NOT (po)-[:HAS_L2_PO_APPROVAL|HAS_L2_PO_REJECTION]-()"
 _L3_PREREQ = "(po)-[:HAS_L2_PO_APPROVAL]-()"
 _L3_NOT_VETTED = "NOT (po)-[:HAS_L3_PO_APPROVAL|HAS_L3_PO_REJECTION]-()"
 
+_PRIORITY_WAITING = """
+    MATCH (:PriorityPoS {Name:"PriorityPoS"})-[:IS_PRIORITY_PO_STATE]->(po:PurchaseOrder)
+    RETURN count(po) AS EligibleCount
+    """
+
 PO_VETTING_ACTIONS: list[VettingAction] = [
+    VettingAction(
+        "l3_approve_priority", 5,
+        _PRIORITY_WAITING,
+        """
+        MATCH (l:Employee)<-[:IS_ACTIVE_ROLE]-(:RolE {Title:"Level3Approver"}), (a:ApprovedPoS {Name:"ApprovedPoS"})
+        WITH a, l ORDER BY rand() LIMIT 1
+        MATCH (:PriorityPoS {Name:"PriorityPoS"})-[pp:IS_PRIORITY_PO_STATE]->(po:PurchaseOrder)
+        WITH a, l, po ORDER BY pp.Date LIMIT 1
+        CALL apoc.lock.nodes([po])
+        WITH a, l, po
+        MATCH (:PriorityPoS {Name:"PriorityPoS"})-[pp:IS_PRIORITY_PO_STATE]->(po)
+        OPTIONAL MATCH (po)-[id:HAS_PO_ITEM]->(i:Product)
+        WITH a, l, po, pp, SUM(id.POqt * (i.UnitPrice * id.POPriceDiscount)) AS POCost
+        CREATE (po)-[:HAS_L3_PO_APPROVAL {Date:datetime(), Source:"simulation", Comment:"Priority PO approved by L3, whatever its cost (stress test)."}]->(l),
+               (a)-[:IS_APPROVED_PO_STATE {Date:datetime()}]->(po)
+        DELETE pp
+        RETURN po.PONumber AS PONumber, POCost AS Cost
+        """,
+        _PRIORITY_WAITING,
+    ),
     VettingAction(
         "l1_reject", 1,
         _po_level_eligibility("Level1Approver", "", _L1_NOT_VETTED, "POCost > ro.ApprovalBase"),
@@ -436,7 +469,7 @@ PO_VETTING_ACTIONS: list[VettingAction] = [
         MATCH (rpo)-[:HAS_PO_ITEM]->(p)<-[:SUPPLIES]-(s),
               (p)<-[:IS_AVAILABLE_PRODUCT]-(:ProductStatusAvailablE),
               (r:ReorderLevel)<-[:HAS_REORDER_LEVEL]-(p)-[:HAS_INVENTORY_LEVEL]->(i:InventoryLevel)
-        OPTIONAL MATCH ()-[:IS_NEW_PO_STATE|IS_APPROVED_PO_STATE|IS_SUBMITTED_PO_STATE]->(activePO:PurchaseOrder)-[poi2:HAS_PO_ITEM]->(p)
+        OPTIONAL MATCH (p)<-[poi2:HAS_PO_ITEM]-(activePO:PurchaseOrder) WHERE EXISTS { (activePO)<-[:IS_NEW_PO_STATE|IS_PRIORITY_PO_STATE|IS_APPROVED_PO_STATE|IS_SUBMITTED_PO_STATE]-() }
         WITH rpo, p, s, r, i, SUM(coalesce(poi2.POqt, 0)) AS AlreadyPendingQty
         OPTIONAL MATCH (p)<-[op:HAS_ORDER_PRODUCT]-(:Order)<-[:IS_OPEN_ORDER_STATE]-()
         WITH rpo, p, s, r, i, AlreadyPendingQty, SUM(coalesce(op.Quantity, 0)) AS OpenOrderQty
@@ -456,7 +489,7 @@ PO_VETTING_ACTIONS: list[VettingAction] = [
         MATCH (rpo)-[:HAS_PO_ITEM]->(p)<-[:SUPPLIES]-(s),
               (p)<-[:IS_AVAILABLE_PRODUCT]-(:ProductStatusAvailablE),
               (r:ReorderLevel)<-[:HAS_REORDER_LEVEL]-(p)-[:HAS_INVENTORY_LEVEL]->(i:InventoryLevel)
-        OPTIONAL MATCH ()-[:IS_NEW_PO_STATE|IS_APPROVED_PO_STATE|IS_SUBMITTED_PO_STATE]->(activePO:PurchaseOrder)-[poi2:HAS_PO_ITEM]->(p)
+        OPTIONAL MATCH (p)<-[poi2:HAS_PO_ITEM]-(activePO:PurchaseOrder) WHERE EXISTS { (activePO)<-[:IS_NEW_PO_STATE|IS_PRIORITY_PO_STATE|IS_APPROVED_PO_STATE|IS_SUBMITTED_PO_STATE]-() }
         WITH rpo, e, n, s, p, r, i, SUM(coalesce(poi2.POqt, 0)) AS AlreadyPendingQty
         OPTIONAL MATCH (p)<-[op:HAS_ORDER_PRODUCT]-(:Order)<-[:IS_OPEN_ORDER_STATE]-()
         WITH rpo, e, n, s, p, r, i, AlreadyPendingQty, SUM(coalesce(op.Quantity, 0)) AS OpenOrderQty
@@ -496,7 +529,10 @@ def run_weighted_action(tx, actions: list["VettingAction"]):
     """Shared by po-vetting and rfq-vetting (and future loops that fit the
     same shape): check which actions have eligible candidates right now,
     randomly pick one weighted by likelihood, execute it for a single item."""
-    eligible = [a for a in actions if _check_eligibility(tx, a.eligibility_query) > 0]
+    # v2.3.4: priority POs go first in every queue -- if any action has priority work, choose among those only.
+    eligible = [a for a in actions if a.priority_query and _check_eligibility(tx, a.priority_query) > 0]
+    if not eligible:
+        eligible = [a for a in actions if _check_eligibility(tx, a.eligibility_query) > 0]
     if not eligible:
         return None
     chosen = random.choices(eligible, weights=[a.weight for a in eligible], k=1)[0]
@@ -579,7 +615,7 @@ RFQ_VETTING_ACTIONS: list[VettingAction] = [
         MATCH (bu:Employee)<-[:IS_ACTIVE_ROLE]-(:RolE {Title:"Buyer"}), (su:SubmittedPoS {Name:"SubmittedPoS"})
         WITH su, bu ORDER BY rand() LIMIT 1
         MATCH (a:ApprovedPoS {Name:"ApprovedPoS"})-[ap]->(po:PurchaseOrder)-[:PO_FOR_SUPPLIER]->(s:Supplier)-[:HAS_SUPPLIER_NEW_PENDING_POS]->(snp)
-        WITH bu, su, s, po, snp ORDER BY rand() LIMIT 1
+        WITH bu, su, s, po, snp ORDER BY CASE WHEN EXISTS { (po)-[:PRIORITY_FOR]->() } THEN 0 ELSE 1 END, rand() LIMIT 1
         CALL apoc.lock.nodes([po])
         WITH bu, su, s, po, snp
         MATCH (a:ApprovedPoS {Name:"ApprovedPoS"})-[ap]->(po)
@@ -591,6 +627,11 @@ RFQ_VETTING_ACTIONS: list[VettingAction] = [
         DELETE ap
         RETURN po.PONumber AS PONumber
         """,
+        """
+        MATCH (:ApprovedPoS)-[]->(po:PurchaseOrder)-[:PO_FOR_SUPPLIER]->(:Supplier)-[:HAS_SUPPLIER_NEW_PENDING_POS]->()
+        WHERE EXISTS { (po)-[:PRIORITY_FOR]->() }
+        RETURN count(po) AS EligibleCount
+        """,
     ),
     VettingAction(
         "supplier_submit_rfq", 4,
@@ -600,7 +641,7 @@ RFQ_VETTING_ACTIONS: list[VettingAction] = [
         """,
         """
         MATCH (su:Supplier)-[np:HAS_SUPPLIER_NEW_PENDING_POS]->()-[r]->(po:PurchaseOrder)
-        WITH su, po ORDER BY rand() LIMIT 1
+        WITH su, po ORDER BY CASE WHEN EXISTS { (po)-[:PRIORITY_FOR]->() } THEN 0 ELSE 1 END, rand() LIMIT 1
         CALL apoc.lock.nodes([po])
         WITH su, po
         MATCH (su)-[np:HAS_SUPPLIER_NEW_PENDING_POS]->()-[r]->(po)
@@ -625,19 +666,24 @@ RFQ_VETTING_ACTIONS: list[VettingAction] = [
         MERGE (rfq)-[:HAS_RFQ_ITEM {RFQqt: item.qty, RFQcost: item.cost}]->(p)
         RETURN DISTINCT rfq.RFQNumber AS RFQNumber, po.PONumber AS PONumber
         """,
+        """
+        MATCH (:Supplier)-[:HAS_SUPPLIER_NEW_PENDING_POS]->()-[]->(po:PurchaseOrder)
+        WHERE EXISTS { (po)-[:PRIORITY_FOR]->() }
+        RETURN count(po) AS EligibleCount
+        """,
     ),
     VettingAction(
         "rfq_reject", 1,
         f"""
         MATCH (:SubmittedPoS)-[]->(po:PurchaseOrder)-[:HAS_SUPPLIER_NEW_RFQ]->(pnr)-[r:IS_SUPPLIER_NEW_RFQ]->(rfq:RFQ)-[rfi:HAS_RFQ_ITEM]-(p)<-[poi:HAS_PO_ITEM]-(po)
-        WHERE {BUDGET_FITS_CONDITION}
+        WHERE {BUDGET_FITS_CONDITION} AND NOT EXISTS {{ (po)-[:PRIORITY_FOR]->() }}
         RETURN count(DISTINCT rfq) AS EligibleCount
         """,
         f"""
         MATCH (bu:Employee)<-[:IS_ACTIVE_ROLE]-(:RolE {{Title:"Buyer"}})
         WITH bu ORDER BY rand() LIMIT 1
         MATCH (:SubmittedPoS)-[]->(po:PurchaseOrder)-[:HAS_SUPPLIER_NEW_RFQ]->(pnr)-[r:IS_SUPPLIER_NEW_RFQ]->(rfq:RFQ)-[rfi:HAS_RFQ_ITEM]-(p)<-[poi:HAS_PO_ITEM]-(po), (po)-[:HAS_SUPPLIER_REJECTED_RFQ]->(prr)
-        WHERE {BUDGET_FITS_CONDITION}
+        WHERE {BUDGET_FITS_CONDITION} AND NOT EXISTS {{ (po)-[:PRIORITY_FOR]->() }}
         WITH bu, po, pnr, rfq, prr ORDER BY rand() LIMIT 1
         CALL apoc.lock.nodes([rfq])
         WITH bu, po, pnr, rfq, prr
@@ -661,7 +707,7 @@ RFQ_VETTING_ACTIONS: list[VettingAction] = [
         MATCH (:SubmittedPoS)-[]->(po:PurchaseOrder)-[:HAS_SUPPLIER_NEW_RFQ]->(pnr)-[r:IS_SUPPLIER_NEW_RFQ]->(rfq:RFQ)-[rfi:HAS_RFQ_ITEM]-(p)<-[poi:HAS_PO_ITEM]-(po)
         WHERE {BUDGET_FITS_CONDITION}
         WITH bu, po, pnr, rfq, COLLECT({{rfi: rfi, p: p}}) AS items
-        WITH bu, po, pnr, rfq, items ORDER BY rand() LIMIT 1
+        WITH bu, po, pnr, rfq, items ORDER BY CASE WHEN EXISTS {{ (po)-[:PRIORITY_FOR]->() }} THEN 0 ELSE 1 END, rand() LIMIT 1
         UNWIND items AS item
         WITH bu, po, pnr, rfq, items, item.p AS p
         MATCH (p)-[:HAS_SUPPLY_ORDER]-(suo)
@@ -677,6 +723,11 @@ RFQ_VETTING_ACTIONS: list[VettingAction] = [
         SET   suo.UnitsOnOrder = suo.UnitsOnOrder + rfi.RFQqt
         DELETE r
         RETURN DISTINCT rfq.RFQNumber AS RFQNumber, po.PONumber AS PONumber
+        """,
+        f"""
+        MATCH (:SubmittedPoS)-[]->(po:PurchaseOrder)-[:HAS_SUPPLIER_NEW_RFQ]->(pnr)-[r:IS_SUPPLIER_NEW_RFQ]->(rfq:RFQ)-[rfi:HAS_RFQ_ITEM]-(p)<-[poi:HAS_PO_ITEM]-(po)
+        WHERE {BUDGET_FITS_CONDITION} AND EXISTS {{ (po)-[:PRIORITY_FOR]->() }}
+        RETURN count(DISTINCT rfq) AS EligibleCount
         """,
     ),
     VettingAction(
@@ -756,7 +807,7 @@ WAREHOUSE_FINANCE_ACTIONS: list[VettingAction] = [
         MATCH (p)<-[poi:HAS_PO_ITEM]-(po:PurchaseOrder)-[:HAS_APPROVED_RFQ]->(:RFQ)-[rfi:HAS_RFQ_ITEM]->(p)
         WHERE poi.POqt = rfi.RFQqt AND NOT (po)-[:HAS_WAREHOUSE_DELIVERY]->()
         WITH wc, po, COLLECT({p: p, rfi: rfi}) AS items
-        WITH wc, po, items ORDER BY rand() LIMIT 1
+        WITH wc, po, items ORDER BY CASE WHEN EXISTS { (po)-[:PRIORITY_FOR]->() } THEN 0 ELSE 1 END, rand() LIMIT 1
 
         // Gather every node this delivery will touch — each product's InventoryLevel
         // and SupplyOrder nodes — so they can be locked alongside the PO before writing.
@@ -785,6 +836,11 @@ WAREHOUSE_FINANCE_ACTIONS: list[VettingAction] = [
             suo.UnitsOnOrder = suo.UnitsOnOrder - rfi.RFQqt
         RETURN DISTINCT po.PONumber AS PONumber
         """,
+        """
+        MATCH (p)<-[poi:HAS_PO_ITEM]-(po:PurchaseOrder)-[:HAS_APPROVED_RFQ]->(:RFQ)-[rfi:HAS_RFQ_ITEM]->(p)
+        WHERE poi.POqt = rfi.RFQqt AND NOT (po)-[:HAS_WAREHOUSE_DELIVERY]->() AND EXISTS { (po)-[:PRIORITY_FOR]->() }
+        RETURN count(DISTINCT po) AS EligibleCount
+        """,
     ),
     VettingAction(
         "finance_closure", 5,
@@ -798,7 +854,7 @@ WAREHOUSE_FINANCE_ACTIONS: list[VettingAction] = [
         WITH f ORDER BY rand() LIMIT 1
         MATCH (cpo)<-[:HAS_CLOSED_PO_STATE]-(:PoS)-[:HAS_SUBMITTED_PO_STATE]->(:SubmittedPoS)-[r1]->(po:PurchaseOrder)-[:HAS_WAREHOUSE_DELIVERY]->(:Employee),
               (po)<-[r2:IS_SUPPLIER_OPEN_PO_STATE]-()<-[]-(:Supplier)-[:HAS_SUPPLIER_CLOSED_POS]->(scp)
-        WITH f, cpo, scp, r1, r2, po ORDER BY rand() LIMIT 1
+        WITH f, cpo, scp, r1, r2, po ORDER BY CASE WHEN EXISTS { (po)-[:PRIORITY_FOR]->() } THEN 0 ELSE 1 END, rand() LIMIT 1
 
         // Lock the PO before committing. Deliberately NOT re-matching r1/r2 through
         // the PoS/SubmittedPoS chain — an earlier version of this fix did that and it
@@ -819,6 +875,12 @@ WAREHOUSE_FINANCE_ACTIONS: list[VettingAction] = [
         CREATE (scp)-[:HAS_SUPPLIER_CLOSED_PO_STATE {Date:datetime(), Comment:"The PO has been paid by Finance and the PO is now closed (stress test)."}]->(po)
         DELETE r1, r2
         RETURN po.PONumber AS PONumber
+        """,
+        """
+        MATCH (:PoS)-[:HAS_SUBMITTED_PO_STATE]->(:SubmittedPoS)-[r1]->(po:PurchaseOrder)-[:HAS_WAREHOUSE_DELIVERY]->(),
+              (po)<-[r2:IS_SUPPLIER_OPEN_PO_STATE]-()
+        WHERE EXISTS { (po)-[:PRIORITY_FOR]->() }
+        RETURN count(DISTINCT po) AS EligibleCount
         """,
     ),
 ]
@@ -865,7 +927,7 @@ MATCH (pa:RolE {Title: "Procurement Assistant"})-[:IS_ACTIVE_ROLE]->(e:Employee)
 WITH n, e ORDER BY rand() LIMIT 1
 MATCH (s:Supplier)-[:SUPPLIES]->(p:Product)<-[:IS_AVAILABLE_PRODUCT]-(a:ProductStatusAvailablE),
   (r:ReorderLevel)<-[:HAS_REORDER_LEVEL]-(p)-[:HAS_INVENTORY_LEVEL]->(i:InventoryLevel)
-OPTIONAL MATCH ()-[:IS_NEW_PO_STATE|IS_APPROVED_PO_STATE|IS_SUBMITTED_PO_STATE]->(activePO:PurchaseOrder)-[poi2:HAS_PO_ITEM]->(p)
+OPTIONAL MATCH (p)<-[poi2:HAS_PO_ITEM]-(activePO:PurchaseOrder) WHERE EXISTS { (activePO)<-[:IS_NEW_PO_STATE|IS_PRIORITY_PO_STATE|IS_APPROVED_PO_STATE|IS_SUBMITTED_PO_STATE]-() }
 WITH e, n, s, p, r, i, SUM(coalesce(poi2.POqt, 0)) AS AlreadyPendingQty
 OPTIONAL MATCH (p)<-[op:HAS_ORDER_PRODUCT]-(:Order)<-[:IS_OPEN_ORDER_STATE]-()
 WITH e, n, s, p, r, i, AlreadyPendingQty, SUM(coalesce(op.Quantity, 0)) AS OpenOrderQty

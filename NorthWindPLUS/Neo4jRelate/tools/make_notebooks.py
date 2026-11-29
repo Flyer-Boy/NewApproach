@@ -9,16 +9,16 @@ import nbformat as nbf
 ROOT = Path(__file__).resolve().parent.parent
 md, code = nbf.v4.new_markdown_cell, nbf.v4.new_code_cell
 
-LOAD_GRAPH = """1. Load the graph: in the Aura Query console, run `model/NorthWind_PLUS_Graph_Data_Model_Import_v2.3.3.cypher`
-   from line 109 (*"// Let's clear all Nodes..."*) to line 1186. This **wipes the database** and builds NorthWind PLUS v2.3.3.
-   Optionally also run the Recommendation Engine (lines 1286-1349).
-   *(Already on v2.3.2 with data you want to keep? Stop the loops and run `model/NorthWind_PLUS_v2.3.3_Upgrade_from_v2.3.2.cypher`
-   instead; it lists its steps. From v2.3.1, run the v2.3.2 upgrade first.)*
+LOAD_GRAPH = """1. Load the graph: in the Aura Query console, run `model/NorthWind_PLUS_Graph_Data_Model_Import_v2.3.4.cypher`
+   from line 121 (*"// Let's clear all Nodes..."*) to line 1200. This **wipes the database** and builds NorthWind PLUS v2.3.4.
+   Optionally also run the Recommendation Engine (lines 1300-1363).
+   *(Already on v2.3.3 with data you want to keep? Stop the loops and run `model/NorthWind_PLUS_v2.3.4_Upgrade_from_v2.3.3.cypher`
+   instead; it lists its steps. From an older version, run the earlier upgrades first, in order.)*
    The import rebuilds the classic Northwind database as a graph-native application and extends it into a complete,
    360-degree business cycle: customer orders, low-stock detection, purchase orders with three levels of approval,
    supplier RFQs, warehouse receiving, finance closure and order fulfillment. All of it runs natively on the graph from
    here on: no data ingestion, no ETL or data pipelines.
-2. Run `model/NorthwindPlusGraphType_v2.3.3.cypher` in the same console, to apply the GRAPH TYPE schema. This adds a
+2. Run `model/NorthwindPlusGraphType_v2.3.4.cypher` in the same console, to apply the GRAPH TYPE schema. This adds a
    governance layer to the model: the database itself enforces the ontology.
 3. Start the Python loops (`model/NorthwindPlus_Stress_Test.py`, one process per `--loop`), so the data is moving.
    **Pick a mode** and set `SIMULATION_MODE` to match in step "Sign in" below:

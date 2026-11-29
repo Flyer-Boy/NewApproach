@@ -91,7 +91,7 @@ Approval routing depends on the PO amount and on the `ApprovalBase` / `ApprovalL
 
 | | Neo4j | Memgraph | FalkorDB | Quine | Ultipa |
 |---|---|---|---|---|---|
-| Model version | v2.3.1 (v2.3.3 for the AI agent) | v2.3.1 port | v2.3.1 port | v2.4 (no edge properties) | v2.3.1 port (ISO GQL) |
+| Model version | v2.3.1 (v2.3.4 for the AI agent) | v2.3.1 port | v2.3.1 port | v2.4 (no edge properties) | v2.3.1 port (ISO GQL) |
 | Import | `.cypher` in Query console | `.cypher` in Query console | `.sh` via `redis-cli` | `.sh` via Quine REST API | `.gql` via `run_gql_script.py` (or Ultipa Manager) |
 | Simulation harness | `NorthwindPlus_Stress_Test.py` | `NorthwindPlus_Stress_Test_MemGraph.py` | `NorthwindPlus_Stress_Test_FalkorDB.py` | `NorthwindPlus_Stress_Test_Quine.py`, **or** the `northwind-plus-simulation.yaml` recipe (no Python) | `NorthwindPlus_Stress_Test_Ultipa.py` |
 | Python dependency | `neo4j` driver | `neo4j` driver (Bolt) | `falkordb` | none (standard library) | `ultipa` (imported as `gqldb`) |
@@ -118,7 +118,7 @@ NorthWindPLUS/
 ├── PySetup.bat                                            Windows: opens 8 loop windows against Neo4j
 ├── MPySetup.bat                                           Windows: opens 8 loop windows against Memgraph
 ├── AI_Agents_Food_For_Thought.md                          Ideas for an agentic layer (the first agents are built: see Neo4jRelate/)
-├── Neo4jRelate/                                          AI agent on Relate by Neo4j, with model v2.3.3 — see its README
+├── Neo4jRelate/                                          AI agent on Relate by Neo4j, with model v2.3.4 — see its README
 │   ├── README.md
 │   ├── NorthWind_PLUS_Agent_Colab.ipynb                 Google Colab front end (knowledge store kept on Google Drive)
 │   ├── NorthWind_PLUS_Agent.ipynb                       Local Jupyter front end
@@ -127,7 +127,7 @@ NorthWindPLUS/
 │   ├── run_ui.bat                                       Windows: the Procurement web UI at http://localhost:8000
 │   ├── api/                                             The web UI's API (FastAPI), over the same Python and governed Cypher as the agent
 │   ├── ui/                                              The web UI: Vite + React + TypeScript
-│   ├── model/                                           v2.3.3: import script, GRAPH TYPE, RDF ontology, upgrades from v2.3.1 and v2.3.2, harness
+│   ├── model/                                           v2.3.4: import script, GRAPH TYPE, RDF ontology, upgrades from v2.3.1 to v2.3.3, harness
 │   ├── kb/                                              The agent's knowledge graph in Relate: build, hybrid search, learning loop, embeddings
 │   ├── agent/                                           The agent (Claude + tools, offered by role) and its read-only / governed access to Neo4j
 │   ├── sandbox/                                         What-if rehearsals on a subgraph copied from Aura with relate pull
@@ -207,7 +207,7 @@ Then go back to the Query console and watch the graph change in real time.
 
 **4. (Optional) Add the AI agent**
 
-The [`Neo4jRelate/`](Neo4jRelate/README.md) folder adds model **v2.3.3** and an AI agent that answers questions about the running business, rehearses and changes the approval limits under governance, learns new queries, and, in its *agents* mode, takes over PO creation and resubmission from the loops with a Procurement Assistant. Build the graph with its v2.3.3 import script (or upgrade a v2.3.2 database in place with `NorthWind_PLUS_v2.3.3_Upgrade_from_v2.3.2.cypher`), start the loops with `run_loops_full.bat` or `run_loops_agents.bat`, then open the Colab or Jupyter notebook. Its README has the details. For a first run, let the full mode run until the imported open orders have cleared and some history has built up, before switching to agents mode (see *Recommended first run* there, with a query to check).
+The [`Neo4jRelate/`](Neo4jRelate/README.md) folder adds model **v2.3.4** and an AI agent that answers questions about the running business, rehearses and changes the approval limits under governance, learns new queries, and, in its *agents* mode, takes over PO creation and resubmission from the loops with a Procurement Assistant, including priority POs that free stuck customer orders. Build the graph with its v2.3.4 import script (or upgrade a v2.3.3 database in place with `NorthWind_PLUS_v2.3.4_Upgrade_from_v2.3.3.cypher`), start the loops with `run_loops_full.bat` or `run_loops_agents.bat`, then open the Colab or Jupyter notebook. Its README has the details. For a first run, let the full mode run until the imported open orders have cleared and some history has built up, before switching to agents mode (see *Recommended first run* there, with a query to check).
 
 ---
 
@@ -394,7 +394,7 @@ Play with the rates to simulate different loads — for example, the Windows lau
 
 ## Schema and ontology
 
-- **`Neo4jRelate/model/NorthwindPlusGraphType_v2.3.3.cypher`** and **`NorthwindPlusGraph_RDF-turtle_v2.3.3.ttl`** — the agent's versions. v2.3.2 added the `PolicyChange` node and its `REQUESTED_BY` / `CHANGED_ROLE` relationships; v2.3.3 adds an audit trail for agents and people acting next to the loops (`Source`, `Justification` and `RecommendedQt`), the `CancelledPoS` state, and contiguous approval bands. The AI agent builds its knowledge graph from these two files.
+- **`Neo4jRelate/model/NorthwindPlusGraphType_v2.3.4.cypher`** and **`NorthwindPlusGraph_RDF-turtle_v2.3.4.ttl`** — the agent's versions. v2.3.2 added the `PolicyChange` node and its `REQUESTED_BY` / `CHANGED_ROLE` relationships; v2.3.3 adds an audit trail for agents and people acting next to the loops (`Source`, `Justification` and `RecommendedQt`), the `CancelledPoS` state, and contiguous approval bands; v2.3.4 adds priority POs (the `PriorityPoS` state and `PRIORITY_FOR`, from a PO to the stuck customer orders it was raised to free). The AI agent builds its knowledge graph from these two files.
 - **`NorthwindPlusGraphType_v1.cypher`** — a Neo4j `GRAPH TYPE` declaring every node label, relationship type, key and required property in the model, so the database itself rejects structurally invalid writes.
 - **`NorthwindPlusGraph_RDF-turtle_v1.ttl`** — the same schema expressed in RDF/OWL. Two top-level classes, `:Entity` and `:Collection`, make the *Proper Noun Nodes vs. Collections* principle explicit, and `owl:hasKey` stands in for `REQUIRE … IS KEY`.
 

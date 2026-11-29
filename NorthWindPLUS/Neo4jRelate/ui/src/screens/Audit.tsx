@@ -83,7 +83,12 @@ export default function AuditScreen() {
           {decisions.map((d) => (
             <Table.Row key={d.PONumber + d.Action}>
               <Table.Cell>{d.PONumber}{d.ResubmittedFrom ? ` (from ${d.ResubmittedFrom})` : ""}</Table.Cell>
-              <Table.Cell>{d.Action}</Table.Cell>
+              <Table.Cell>
+                {d.Action}
+                {d.PriorityFor && d.PriorityFor.length > 0 && (
+                  <Badge colorPalette="red" ms={2} title={`Priority PO for ${d.PriorityFor.join(", ")}`}>priority: {d.PriorityFor.join(", ")}</Badge>
+                )}
+              </Table.Cell>
               <Table.Cell><Badge colorPalette={color(d.Source)}>{d.Source}</Badge></Table.Cell>
               <Table.Cell>{d.By}</Table.Cell>
               <Table.Cell fontSize="xs">{d.Date?.slice(0, 19).replace("T", " ")}</Table.Cell>

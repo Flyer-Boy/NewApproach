@@ -3,10 +3,10 @@
 Build the agent's knowledge store (a relate .rl file) for NorthWind PLUS.
 
 Sources, all from the model/ folder:
-  - NorthwindPlusGraphType_v2.3.3.cypher        exact Neo4j names, property types, keys, relationship endpoints
-  - NorthwindPlusGraph_RDF-turtle_v2.3.3.ttl    Entity vs Collection, rdfs:comment meanings
+  - NorthwindPlusGraphType_v2.3.4.cypher        exact Neo4j names, property types, keys, relationship endpoints
+  - NorthwindPlusGraph_RDF-turtle_v2.3.4.ttl    Entity vs Collection, rdfs:comment meanings
   - kb/semantics.json                           curated business meanings (from the import script's comments)
-  - NorthWind_PLUS_Graph_Data_Model_Import_v2.3.3.cypher
+  - NorthWind_PLUS_Graph_Data_Model_Import_v2.3.4.cypher
                                                 read templates (queries section) + the governed Approval Policy Change
   - NorthwindPlus_Stress_Test.py                simulation actions (the six loops' Cypher)
 
@@ -49,14 +49,14 @@ from embeddings import get_embedder  # noqa: E402
 from kb_write import (add_template, code_part, embed_templates, is_write, link_workflows,  # noqa: E402,F401
                       load_semantics, slug, unknown_names, concepts_in)
 
-ONTOLOGY_VERSION = "2.3.3"
+ONTOLOGY_VERSION = "2.3.4"
 ROOT = Path(__file__).resolve().parent.parent
 MODEL = ROOT / "model"
 KB = ROOT / "kb"
 
-GRAPH_TYPE_FILE = MODEL / "NorthwindPlusGraphType_v2.3.3.cypher"
-TTL_FILE = MODEL / "NorthwindPlusGraph_RDF-turtle_v2.3.3.ttl"
-IMPORT_FILE = MODEL / "NorthWind_PLUS_Graph_Data_Model_Import_v2.3.3.cypher"
+GRAPH_TYPE_FILE = MODEL / "NorthwindPlusGraphType_v2.3.4.cypher"
+TTL_FILE = MODEL / "NorthwindPlusGraph_RDF-turtle_v2.3.4.ttl"
+IMPORT_FILE = MODEL / "NorthWind_PLUS_Graph_Data_Model_Import_v2.3.4.cypher"
 HARNESS_FILE = MODEL / "NorthwindPlus_Stress_Test.py"
 SEMANTICS_FILE = KB / "semantics.json"
 
@@ -162,6 +162,7 @@ HARNESS_DESCRIPTIONS = {
     "l2_approve_final": ("L2 approves a PO (final)", "Level 2 approves a PO within its band; the PO moves to ApprovedPoS."),
     "l2_approve_passthrough": ("L2 approves a PO and passes it to L3", "Level 2 approves a PO above its limit; it stays in NewPoS for L3."),
     "l3_reject": ("L3 rejects a PO", "Level 3 rejects a PO already approved by L2."),
+    "l3_approve_priority": ("L3 approves a priority PO", "v2.3.4: Level 3 approves the oldest PO in PriorityPoS (raised to free stuck Customer Orders) directly, whatever its cost; the PO moves to ApprovedPoS. Runs before any other vetting action."),
     "l3_approve_final": ("L3 approves a PO (final)", "Level 3 approves a PO within its band; the PO moves to ApprovedPoS."),
     "po_resubmit": ("Resubmit a rejected PO", "Create a new PO for a rejected PO's still-needed items, same Supplier, pointing back with HAS_PREVIOUS_PO."),
     "buyer_submit_po": ("Buyer submits an approved PO to its Supplier", "Move an approved PO to SubmittedPoS and into the Supplier's new-PO collection; create its RFQ collections."),

@@ -59,7 +59,7 @@ UNION ALL
 MATCH p = (:OrderStatusOpeN)-[:IS_OPEN_ORDER_STATE]->(:Order)-[:HAS_ORDER_CUSTOMER]->(:Customer)-[:HAS_CUSTOMER_ADDRESS]->()
 RETURN p
 UNION ALL
-MATCH p = ()-[:IS_NEW_PO_STATE|IS_APPROVED_PO_STATE|IS_SUBMITTED_PO_STATE]->(:PurchaseOrder)-[:HAS_PO_ITEM]->(:Product)
+MATCH p = ()-[:IS_NEW_PO_STATE|IS_PRIORITY_PO_STATE|IS_APPROVED_PO_STATE|IS_SUBMITTED_PO_STATE]->(:PurchaseOrder)-[:HAS_PO_ITEM]->(:Product)
 RETURN p
 UNION ALL
 MATCH p = (:Product)-[:HAS_INVENTORY_LEVEL]->(:InventoryLevel)
@@ -82,7 +82,7 @@ RETURN p
 """
 
 ACTIVE_PO_LINES = """
-MATCH ()-[:IS_NEW_PO_STATE|IS_APPROVED_PO_STATE|IS_SUBMITTED_PO_STATE]->(po:PurchaseOrder)-[it:HAS_PO_ITEM]->(p:Product)
+MATCH ()-[:IS_NEW_PO_STATE|IS_PRIORITY_PO_STATE|IS_APPROVED_PO_STATE|IS_SUBMITTED_PO_STATE]->(po:PurchaseOrder)-[it:HAS_PO_ITEM]->(p:Product)
 RETURN p.ProductID AS pid, it.POqt AS qty, duration.inSeconds(po.PODate, datetime()).seconds / 60.0 AS ageMinutes
 """
 
@@ -379,7 +379,21 @@ def simulate(stuck: list[dict], pace_row: dict, aura=None, runs: int = 5, method
         simulated = {p: int(_pct([r[p] for r in per_run], 0.8)) for p in cum}
         # Optional safety margin on top (UNBLOCK_SAFETY_PERCENT), for a young database whose short history
         # under-estimates the competition. The replay below verifies the quantities with the margin included.
-        extras = {p: (math.ceil(q * (1 + safety_percent / 100)) if q > 0 else 0) for p, q in simulated.items()}
+        # The margin also covers lines the plan expects to be in stock at delivery (simulated 0). The first live run of
+        # v2.3.4 showed other orders draining such a line before the stuck order shipped (Chef Anton's Cajun Seasoning,
+        # 1 unit short). So, with a margin set, every line of a stuck order gets at least enough to leave
+        # safety_percent of the stuck quantity as headroom at delivery time (median of the baseline runs); a
+        # plentiful product still gets 0.
+        stock_at_median = {p: statistics.median(base_runs[s]["stock_at"].get(p, 0) for s in seeds) for p in cum}
+
+        def buffered(p: str, q: int) -> int:
+            scaled = math.ceil(q * (1 + safety_percent / 100)) if q > 0 else 0
+            if safety_percent <= 0:
+                return scaled
+            headroom = max(0, stock_at_median[p] - cum[p])
+            return max(scaled, math.ceil(cum[p] * safety_percent / 100 - headroom))
+
+        extras = {p: buffered(p, q) for p, q in simulated.items()}
         unbuyable = {p for p in extras if not products.get(p, {}).get("supplierId") or not products.get(p, {}).get("available")}
 
         verify, rounds = {}, 0

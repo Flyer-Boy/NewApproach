@@ -1,5 +1,5 @@
 """
-Procurement Assistant tools (model v2.3.3): recommend restocking and resubmissions, then create, resubmit or cancel POs.
+Procurement Assistant tools (model v2.3.4): recommend restocking and resubmissions, then create, resubmit or cancel POs.
 
 Offered only to an employee holding the "Procurement Assistant" role. The recommendations are read templates with the
 same rules and formulas as the simulation loops they replace. The writes are the governed templates from the import
@@ -31,6 +31,8 @@ STUCK_TITLE = "Stuck customer orders"
 PACE_TITLE = "Fulfillment pace"
 CREATE_STUCK_TITLE = "Create a Purchase Order for stuck customer orders"
 PRIORITY = "PRIORITY:"
+# v2.3.4: a priority PO waits in PriorityPoS and Level 3 approves it directly, whatever its cost.
+PRIORITY_LEVEL = "L3 directly (priority PO, any cost)"
 LARGE_CHANGE = 3.0
 LOOP_WINDOW_MINUTES = 3     # the PO Creation loop runs once a minute: any simulated PO this recent means it's still on
 
@@ -427,10 +429,9 @@ class Procurement:
         import unblock
         result = unblock.simulate(found["rows"], found["_pace_row"], aura=self.s.aura,
                                   method=os.environ.get("UNBLOCK_PULL") or "auto")
-        limits = self._limits()
         waiting = {o["OrderID"]: o for o in result["orders"]}
         for pr in result["proposals"]:
-            pr["approvalLevel"] = self._level(pr["estimatedCost"], limits)
+            pr["approvalLevel"] = PRIORITY_LEVEL
             parts = []
             for oid in pr["unblocks"]:
                 o = waiting.get(oid, {})
@@ -456,7 +457,7 @@ class Procurement:
         suppliers = [p["supplierId"] for p in pos]
         if len(set(suppliers)) != len(suppliers):
             return {"refused": "One PO per Supplier per batch. Splitting a Supplier's order into several POs isn't allowed."}
-        limits, entries = self._limits(), []
+        entries = []
         for p in pos:
             prop = self.unblock.get(p["supplierId"])
             if not prop:
@@ -480,7 +481,7 @@ class Procurement:
                     flags.append(f"{l['product']}: {it['qty']} is below the {l['extra']} the simulation needed; "
                                  f"the stuck orders may stay stuck")
             entries.append({"title": f"Priority PO for {prop['supplier']} (unblocks {', '.join(prop['unblocks'])})",
-                            "lines": lines, "cost": cost, "level": self._level(cost, limits), "flags": flags,
+                            "lines": lines, "cost": cost, "level": PRIORITY_LEVEL, "flags": flags,
                             "justification": just, "p": p, "orders": prop["unblocks"]})
         return {"header": f"Create {len(entries)} priority purchase order(s) for stuck customer orders as {self.s.user['name']}:",
                 "entries": entries}
@@ -490,7 +491,7 @@ class Procurement:
             return refusal
         if (refusal := self._loop_refusal("create")):
             return refusal
-        prm, limits = self.stuck_params(), self._limits()
+        prm = self.stuck_params()
         created, left_out = [], []
         for e in entries:
             p = e["p"]
@@ -508,8 +509,8 @@ class Procurement:
                           "reason": "its stuck order has shipped meanwhile, or the product can't be ordered from this Supplier"}
                          for l in e["lines"] if l["productId"] not in written]
             if row:
-                created.append({**row, "supplierId": p["supplierId"], "unblocks": e["orders"],
-                                "approvalLevel": self._level(row["EstimatedCost"], limits)})
+                created.append({**row, "supplierId": p["supplierId"], "unblocks": row.get("PriorityFor") or e["orders"],
+                                "approvalLevel": PRIORITY_LEVEL})
         if created:
             self._use(self.t_create_stuck)
             self.unblock = {}                 # stale now: simulate again before another batch

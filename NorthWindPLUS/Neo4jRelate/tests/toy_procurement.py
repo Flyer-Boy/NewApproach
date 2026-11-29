@@ -1,4 +1,4 @@
-"""A small procurement graph for the Procurement Assistant tests (v2.3.3 model).
+"""A small procurement graph for the Procurement Assistant tests (v2.3.4 model).
 
 Expected recommendations (harness formulas):
   - Supplier 1, Chai (stock 5, threshold 20, nothing pending or promised): new PO 20 - 5 + 40 = 55; resubmission 20 - 5 + 10 = 25

@@ -54,6 +54,7 @@
     "RejectedPoS": "Collection: POs rejected at L1, L2 or L3. A Procurement Assistant either resubmits a rejected PO (a new PO pointing back with HAS_PREVIOUS_PO) or cancels it (it moves to CancelledPoS).",
     "SubmittedPoS": "Collection: POs submitted to the Supplier; they stay here through RFQ, delivery and payment until closed.",
     "ClosedPoS": "Collection: POs delivered, paid and closed by Finance.",
+    "PriorityPoS": "Collection: priority POs, raised to free Customer Orders stuck in the fulfillment queue, waiting for Level 3 (v2.3.4). L3 approves them directly, whatever their cost; they then move to ApprovedPoS.",
     "SupplierNewPoS": "Per-Supplier collection: new POs the Supplier has not quoted yet. Answers the Supplier's question 'Do I have any new POs?'.",
     "SupplierOpenPoS": "Per-Supplier collection: POs the Supplier has quoted and must still follow up or deliver.",
     "SupplierClosedPoS": "Per-Supplier collection: the Supplier's closed POs.",
@@ -114,7 +115,10 @@
     "CHANGED_ROLE": "An approver role whose band this policy change modified.",
     "HAS_CANCELLED_PO_STATE": "Collection membership: the PoS superset has the CancelledPoS state (v2.3.3).",
     "IS_CANCELLED_PO_STATE": "The PO was cancelled after being rejected (Date, Comment = the reason). v2.3.3.",
-    "PO_CANCELLED_BY": "The Procurement Assistant who cancelled a rejected PO instead of resubmitting it (Date, Justification, Source). v2.3.3."
+    "PO_CANCELLED_BY": "The Procurement Assistant who cancelled a rejected PO instead of resubmitting it (Date, Justification, Source). v2.3.3.",
+    "HAS_PRIORITY_PO_STATE": "Collection membership: the PoS superset has the PriorityPoS state (v2.3.4).",
+    "IS_PRIORITY_PO_STATE": "The PO is a priority PO waiting for Level 3 (Date). v2.3.4.",
+    "PRIORITY_FOR": "A priority PO points at each stuck Customer Order it was raised to free (Date, Source). It stays after approval, so it marks a priority PO at every later step, and answers which orders a PO was for and whether they shipped. v2.3.4."
   },
   "workflow_steps": {
     "Customer Ordering": {
@@ -165,7 +169,7 @@
       ]
     },
     "PO Vetting": {
-      "description": "L1/L2/L3 approvers approve, pass up or reject POs by cost band; rejected POs can be resubmitted.",
+      "description": "L1/L2/L3 approvers approve, pass up or reject POs by cost band; rejected POs can be resubmitted. v2.3.4: priority POs skip L1/L2 and Level 3 always approves them, before anything else.",
       "rel_types": [
         "HAS_L1_PO_APPROVAL",
         "HAS_L1_PO_REJECTION",
@@ -175,7 +179,8 @@
         "HAS_L3_PO_REJECTION",
         "IS_APPROVED_PO_STATE",
         "IS_REJECTED_PO_STATE",
-        "HAS_PREVIOUS_PO"
+        "HAS_PREVIOUS_PO",
+        "IS_PRIORITY_PO_STATE"
       ],
       "keywords": [
         "vetting",
@@ -274,6 +279,25 @@
         "cancel",
         "cancelled",
         "rejected po"
+      ]
+    },
+    "Priority POs": {
+      "description": "v2.3.4: a Procurement Assistant raises a priority PO (justification starting with 'PRIORITY:') to free Customer Orders stuck far longer than usual. It waits in PriorityPoS, Level 3 approves it whatever its cost, and it goes first in every later queue (Supplier, RFQ, Warehouse, Finance); its RFQ is never rejected.",
+      "rel_types": [
+        "IS_PRIORITY_PO_STATE",
+        "PRIORITY_FOR",
+        "HAS_L3_PO_APPROVAL",
+        "PO_CREATED_BY"
+      ],
+      "keywords": [
+        "priority",
+        "priority po",
+        "stuck",
+        "unblock",
+        "expedite",
+        "urgent",
+        "which orders",
+        "freed"
       ]
     }
   }

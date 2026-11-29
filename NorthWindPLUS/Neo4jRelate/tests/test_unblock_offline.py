@@ -134,6 +134,29 @@ def main():
           r4["orders"][0]["status"] == "can't be freed by buying"
           and all(l["productId"] != "2" for p in r4["proposals"] for l in p["lines"]))
 
+    # A line in stock today but with thin headroom (BIG-1 also wants 35 Aniseed Syrup; 50 in stock, others take some).
+    # Without a margin the plan buys none of it; with a margin it buys enough to keep that margin as headroom, because
+    # in the first live run of v2.3.4 such a line (Chef Anton's) was drained by other orders before the stuck one shipped.
+    def with_syrup(qty):
+        st = StandIn(f"""MATCH (b:Order {{OrderID:'CO-BIG-1'}}), (syrup:Product {{ProductID:'3'}})
+                         CREATE (b)-[:HAS_ORDER_PRODUCT {{Quantity:{qty}, UnitPrice:10.0, Discount:0.0}}]->(syrup)""")
+        return st, st.inputs()
+    thin, t_in = with_syrup(35)
+    t0 = {l["product"]: l for l in unblock.simulate(*t_in, aura=thin, method="driver")["lines"]}
+    t50 = unblock.simulate(*t_in, aura=thin, method="driver", safety_percent=50)
+    s50 = {l["product"]: l for l in t50["lines"]}["Aniseed Syrup"]
+    check("no margin: a stuck-order line the plan expects to be in stock (Aniseed Syrup 35, ~44 at delivery) gets nothing extra",
+          t0["Aniseed Syrup"]["simulatedExtra"] == 0 and t0["Aniseed Syrup"]["extra"] == 0)
+    check("margin 50%: that line gets enough to leave 50% of 35 as headroom at delivery, in its own Supplier's proposal",
+          s50["extra"] > 0 and 2 * (s50["stockAtDeliveryMedian"] + s50["extra"] - 35) >= 35
+          and any(p["supplier"] == "New Orleans Cajun Delights" for p in t50["proposals"]))
+    check("...and the lines that were short keep at least the scaled margin",
+          all(l["extra"] >= -(-l["simulatedExtra"] * 3 // 2) for l in t50["lines"] if l["simulatedExtra"] > 0))
+    plenty, p_in = with_syrup(25)
+    p50 = {l["product"]: l for l in unblock.simulate(*p_in, aura=plenty, method="driver", safety_percent=50)["lines"]}
+    check("margin 50%: a line with enough headroom already (Aniseed Syrup 25, ~44 at delivery) still gets 0",
+          p50["Aniseed Syrup"]["extra"] == 0)
+
     # 4. The governed template
     w = StandIn()
     base = {"requesterId": "16", "supplierId": "1", "stuckOrderIds": ["CO-BIG-1"], "windowDays": 3, "stuckFactor": 3, "orderIdPrefix": "CO-",
@@ -149,17 +172,21 @@ def main():
           w.q(CREATE, dict(base, stuckOrderIds=["10999"], items=[{"productId": "1", "qty": 5, "recommendedQt": 5}])) == [])
     made = w.q(CREATE, base)
     po = made[0]["PONumber"] if made else None
-    row = w.q("""MATCH (:NewPoS)-->(po:PurchaseOrder {PONumber:$n})-[c:PO_CREATED_BY]->(e:Employee), (po)-[it:HAS_PO_ITEM]->(p)
+    row = w.q("""MATCH (:PriorityPoS)-[:IS_PRIORITY_PO_STATE]->(po:PurchaseOrder {PONumber:$n})-[c:PO_CREATED_BY]->(e:Employee), (po)-[it:HAS_PO_ITEM]->(p)
                  RETURN c.Source AS s, e.EmployeeID AS by, left(c.Justification, 9) AS j, collect([p.ProductID, it.POqt, it.RecommendedQt]) AS lines""",
               {"n": po})
-    check("it writes the PO in NewPoS: Source 'ui', the assistant, the PRIORITY justification, simulated quantities as RecommendedQt",
+    links = w.q("""MATCH (po:PurchaseOrder {PONumber:$n})-[pf:PRIORITY_FOR]->(o:Order)
+                   RETURN collect(o.OrderID) AS o, collect(pf.Source) AS s, count{ (:NewPoS)-->(po) } AS inNew""", {"n": po})
+    check("v2.3.4: the PO waits in PriorityPoS (not NewPoS), linked to CO-BIG-1 with PRIORITY_FOR (Source 'ui'), and the template returns it",
+          made and made[0]["PriorityFor"] == ["CO-BIG-1"] and links == [{"o": ["CO-BIG-1"], "s": ["ui"], "inNew": 0}])
+    check("it writes Source 'ui', the assistant, the PRIORITY justification, simulated quantities as RecommendedQt",
           made and made[0]["EstimatedCost"] == 231.0 and row[0]["s"] == "ui" and row[0]["by"] == "16" and row[0]["j"] == "PRIORITY:"
           and sorted(row[0]["lines"]) == [["1", 21, 21], ["2", 6, 6]])
     w.q("""MATCH (op:OrderStatusOpeN)-[r:IS_OPEN_ORDER_STATE]->(o:Order {OrderID:'CO-BIG-1'}), (f:OrderStatusFulfilleD)
            CREATE (f)-[:IS_FULFILLED_ORDER_STATE {FulfillDate: datetime()}]->(o) DELETE r""")
     check("once the stuck order has shipped, the template writes nothing for it", w.q(CREATE, base) == [])
 
-    for s in (a, soon, gone, w):
+    for s in (a, soon, gone, thin, plenty, w):
         s.conn.close()
     shutil.rmtree(TMP, ignore_errors=True)
     print(f"\n{sum(checks)}/{len(checks)} checks passed")

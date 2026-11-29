@@ -17,6 +17,7 @@ for sub in ("agent", "kb", "tests", "sandbox", ""):
 from fastapi.testclient import TestClient  # noqa: E402
 
 from api.main import create_app, DRAFT_SYSTEM  # noqa: E402
+import procurement  # noqa: E402
 from test_procurement_offline import ProcurementAura, q  # noqa: E402
 from toy_stuck import TOY_STUCK  # noqa: E402
 
@@ -227,8 +228,8 @@ def main():
     sim = st.post("/api/stuck-orders/simulate").json()
     prop = sim["proposals"][0]
     chai = next(l for l in prop["lines"] if l["product"] == "Chai")
-    check("the simulation proposes a priority PO for Exotic Liquids with the approval level and a ready PRIORITY line",
-          prop["supplier"] == "Exotic Liquids" and prop["approvalLevel"] == "L1"
+    check("the simulation proposes a priority PO for Exotic Liquids, going to L3 directly, with a ready PRIORITY line",
+          prop["supplier"] == "Exotic Liquids" and prop["approvalLevel"] == procurement.PRIORITY_LEVEL
           and prop["priorityLine"].startswith("PRIORITY: unblocks customer order CO-BIG-1 (Ernst Handel, waiting 10.0 h, past its required date)"))
     check("...with the evidence: simulated vs naive extra, and the naive extra failing in the replay",
           chai["extra"] > chai["naiveExtra"] and sim["orders"][0]["withNaiveExtra"]["shippedInRuns"] < 4
@@ -248,15 +249,17 @@ def main():
     check("ordering less than the simulation needed is flagged in the review", any("may stay stuck" in f for f in pvl["entries"][0]["flags"]))
     pv = st.post("/api/stuck-orders/preview", json=[{"supplierId": "1", "items": items, "justification": prop["priorityLine"]}]).json()
     done = st.post("/api/stuck-orders/commit", json={"previewId": pv["previewId"]}).json()
-    row = q(sa, """MATCH (:NewPoS)-->(po:PurchaseOrder {PONumber:$n})-[c:PO_CREATED_BY]->(), (po)-[it:HAS_PO_ITEM]->()
+    row = q(sa, """MATCH (:PriorityPoS)-->(po:PurchaseOrder {PONumber:$n})-[c:PO_CREATED_BY]->(), (po)-[it:HAS_PO_ITEM]->()
                    RETURN c.Source AS s, left(c.Justification, 9) AS j, sum(it.POqt) AS units""", {"n": done["created"][0]["PONumber"]})
-    check("commit writes the priority PO through the governed template: Source 'ui', PRIORITY justification, the simulated quantities",
-          done["created"][0]["unblocks"] == ["CO-BIG-1"] and row == [{"s": "ui", "j": "PRIORITY:", "units": sum(i["qty"] for i in items)}])
+    check("commit writes the priority PO into PriorityPoS through the governed template: Source 'ui', PRIORITY justification, the simulated quantities",
+          done["created"][0]["unblocks"] == ["CO-BIG-1"] and done["created"][0]["approvalLevel"] == procurement.PRIORITY_LEVEL
+          and row == [{"s": "ui", "j": "PRIORITY:", "units": sum(i["qty"] for i in items)}])
     check("after a commit, a new batch needs a new simulation", st.post("/api/stuck-orders/preview", json=[
         {"supplierId": "1", "items": items, "justification": prop["priorityLine"]}]).status_code == 409)
     au = st.get("/api/audit").json()
-    check("the audit shows the priority PO as the UI's, with its PRIORITY justification",
-          any(d["Source"] == "ui" and (d["Justification"] or "").startswith("PRIORITY:") for d in au["decisions"]))
+    check("the audit shows the priority PO as the UI's, with its PRIORITY justification and the order it was raised for",
+          any(d["Source"] == "ui" and (d["Justification"] or "").startswith("PRIORITY:") and d.get("PriorityFor") == ["CO-BIG-1"]
+              for d in au["decisions"]))
 
     def broken(system, prompt):
         raise RuntimeError("Your credit balance is too low to access the Anthropic API.")

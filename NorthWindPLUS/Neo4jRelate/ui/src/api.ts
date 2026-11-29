@@ -56,7 +56,8 @@ export type Audit = {
   activity: { Source: string; Action: string; POs: number }[];
   decisions: { PONumber: string; Source: string; Action: string; ResubmittedFrom: string | null; By: string;
                Date: string; Justification: string | null;
-               ChangedLines: { Product: string; Ordered: number; Recommended: number | null }[] }[];
+               ChangedLines: { Product: string; Ordered: number; Recommended: number | null }[];
+               PriorityFor?: string[] }[];   // v2.3.4: the stuck orders a priority PO was raised for
 };
 
 export type StuckOrder = {

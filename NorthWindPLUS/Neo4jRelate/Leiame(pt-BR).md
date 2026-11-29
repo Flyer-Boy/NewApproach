@@ -17,7 +17,7 @@ Suas ações até agora: um administrador de políticas pode ensaiar e alterar o
 O Neo4j Aura continua sendo o sistema de registro. O conhecimento do agente (a ontologia, uma biblioteca de Cypher comprovado, o histórico de perguntas, tudo o que ele aprendeu) fica no **[Relate by Neo4j](https://relatedb.ai/)**, um banco de dados de grafos embarcado que roda dentro do próprio processo Python do agente.
 
 > Prova de conceito. Relate 1.0.1 · Neo4j Aura com GRAPH TYPE (Cypher 25) · Claude pelo Anthropic SDK ·
-> Modelo NorthWind PLUS v2.3.3
+> Modelo NorthWind PLUS v2.3.4
 
 ---
 
@@ -110,7 +110,7 @@ flowchart LR
         A <-->|Cypher: busca, esquema,<br/>aprendizado, proveniência| R[(Relate<br/>northwind_kb.rl)]
     end
 
-    A -->|Cypher somente leitura<br/>transações de leitura| N[(Neo4j Aura<br/>NorthWind PLUS v2.3.3)]
+    A -->|Cypher somente leitura<br/>transações de leitura| N[(Neo4j Aura<br/>NorthWind PLUS v2.3.4)]
     A -->|gravações governadas por papel<br/>limites de aprovação · POs<br/>verificação de papel + confirmação| N
     L[Loops de simulação<br/>run_loops_full.bat: 6<br/>run_loops_agents.bat: 5] -->|gravações contínuas| N
 
@@ -208,9 +208,13 @@ A resposta óbvia, "pedir o que falta hoje", está errada: os pedidos à frente 
 - novos pedidos chegam no ritmo medido, com o formato de pedidos recentes; os POs chegam depois do prazo de entrega medido;
 - um pedido travado é mais antigo que os pedidos pequenos que continuam passando à frente dele, então é enviado antes deles assim que todas as suas linhas estão em estoque. Só pedidos mais antigos podem passar à frente: pedidos históricos importados ainda em aberto, que são enviados primeiro se a entrega os completar e levam a sua parte. O extra é o que leva o estoque restante no momento da entrega acima das quantidades dos pedidos travados, mais o que esses pedidos mais antigos levam. Uma repetição encontra o estoque e a fila nesse momento e uma segunda confirma que os pedidos são enviados (em pelo menos 4 de 5 execuções);
 - a mesma repetição testa a quantidade ingênua e, como alternativa, uma regra que reserva estoque para os pedidos travados;
-- a projeção se baseia no passado recente, então, em um banco de dados novo (pouco histórico, nenhum PO entregue ainda), a tela avisa e as quantidades provavelmente saem baixas; `UNBLOCK_SAFETY_PERCENT` acrescenta uma margem opcional por cima.
+- a projeção se baseia no passado recente, então, em um banco de dados novo (pouco histórico, nenhum PO entregue ainda), a tela avisa e as quantidades provavelmente saem baixas; `UNBLOCK_SAFETY_PERCENT` acrescenta uma margem opcional por cima e mantém essa parcela de cada linha do pedido travado como folga na entrega, para que outros pedidos tenham menos chance de levar antes o estoque prioritário (a primeira execução ao vivo sugere cerca de 100).
 
 O resultado é um PO prioritário por fornecedor, com a evidência na tela: em estoque agora, esperado quando o PO chegar, o que falta hoje vs. o simulado, e o que os clientes pediram nos últimos 3 dias (mais do que isso é marcado como excesso de estoque deliberado). A justificativa começa com uma linha `PRIORITY:` que cita os pedidos, para que os aprovadores a vejam, e um novo modelo governado grava o PO: em vez da regra de reposição, ele verifica que cada produto está em um pedido travado que continua em aberto e continua travado.
+
+Desde o modelo v2.3.4, um PO prioritário é um estado próprio, não só uma linha de texto. Ele espera em `PriorityPoS` em vez de `NewPoS`, e o Nível 3 o aprova diretamente, qualquer que seja o custo: na simulação, o L3 sempre o aprova, antes de qualquer outra aprovação. Ele aponta com `PRIORITY_FOR` para cada pedido travado para o qual foi criado, e esse relacionamento permanece, então cada etapa seguinte sabe que é um PO prioritário: ele vai primeiro no fornecedor, na RFQ, no almoxarifado e no financeiro, e sua RFQ nunca é rejeitada. A consulta *Priority POs* (e a aba Audit) mostra em que pé está cada um e se seus pedidos já foram enviados. Detalhes: [DESIGN_priority_pos.md](DESIGN_priority_pos.md).
+
+Uma mudança grande no processo, mas só um acréscimo nos dados: um novo nó de coleção e três novos tipos de relacionamento; nenhum nó, relacionamento ou propriedade existente muda, e nada é migrado (o script de atualização é um `MERGE`). Tudo o que foi gravado antes continua funcionando, e o agente aprende a mudança pelos próprios arquivos do modelo. Por isso é uma mudança pensada para ser implantada com o negócio em funcionamento, numa ordem definida: os passos da implantação, e o que ainda falta confirmar no Aura, estão em [DESIGN_priority_pos.md](DESIGN_priority_pos.md#an-additive-change-designed-to-roll-out-while-the-business-runs).
 
 O Aura continua sendo o sistema de registro; o Relate é onde o negócio avança no tempo. Nada é gravado no Aura até que uma pessoa confirme. No grafo de teste, em que um pedido importado ainda em aberto precisa de 35 Chai, a simulação pede 61 Chai extras onde "o que falta hoje" diz 11; a quantidade simulada libera o pedido travado em 4 de 5 execuções, a ingênua em 0, e reservar estoque não libera nada (não há nada a caminho para um dos seus produtos) e ainda atrasa 7 outros pedidos. Detalhes: [DESIGN_stuck_orders.md](DESIGN_stuck_orders.md) (em inglês).
 
@@ -233,7 +237,7 @@ O Aura continua sendo o sistema de registro; o Relate é onde o negócio avança
 (:ModelPrinciple {text})   (:KnowledgeBase {ontologyVersion, embeddingModel, embeddingDims})
 ```
 
-Inicializado a partir do modelo v2.3.3: **48 tipos de nó, 89 tipos de relacionamento, 175 propriedades, 13 etapas de fluxo de trabalho, 83 modelos de consulta**. Os modelos são 58 consultas de leitura, 5 ações governadas (a alteração dos limites de aprovação; a criação, o reenvio e o cancelamento de POs; e POs prioritários para pedidos de clientes travados), 1 gravação só para administradores e 19 ações da simulação.
+Inicializado a partir do modelo v2.3.4: **49 tipos de nó, 92 tipos de relacionamento, 179 propriedades, 14 etapas de fluxo de trabalho, 85 modelos de consulta**. Os modelos são 59 consultas de leitura, 5 ações governadas (a alteração dos limites de aprovação; a criação, o reenvio e o cancelamento de POs; e POs prioritários para pedidos de clientes travados), 1 gravação só para administradores e 20 ações da simulação.
 
 | Governança do modelo | Significado |
 |---|---|
@@ -323,7 +327,7 @@ Uma prova de conceito vale pelas suas surpresas. Estas vieram das execuções co
 
 ## Duas formas de executar
 
-Mesmo modelo (v2.3.3), mesmo agente, mesmo notebook. Escolha quanto do negócio a simulação executa:
+Mesmo modelo (v2.3.4), mesmo agente, mesmo notebook. Escolha quanto do negócio a simulação executa:
 
 | | **Simulação completa** | **Agentes** |
 |---|---|---|
@@ -356,13 +360,15 @@ Por isso, na primeira vez:
 
 Um aquecimento mais longo ajuda a tela de pedidos travados: ela avisa que o histórico é curto até haver 6 horas dele, pelo menos 30 pedidos `CO-` despachados e um PO entregue, e até lá as quantidades saem baixas.
 
+Vai preparar uma demonstração ou uma palestra? O [DEMO.md](DEMO.md) vai além: o estado a alcançar, um cronograma e o `tools/demo_readiness.py`, que verifica o grafo só com leituras e dá um veredito GREEN / AMBER / RED.
+
 ## Primeiros passos
 
 ### 0. Carregue o modelo no Neo4j Aura (Aura Query console)
 
-1. `model/NorthWind_PLUS_Graph_Data_Model_Import_v2.3.3.cypher`, **linhas 109–1186**. Isso apaga o banco de dados e constrói o NorthWind PLUS v2.3.3. Opcional: o Motor de Recomendação, linhas 1286–1349. Para manter um banco de dados v2.3.2 existente, pare os loops e execute `model/NorthWind_PLUS_v2.3.3_Upgrade_from_v2.3.2.cypher`, que lista seus passos (a partir da v2.3.1, execute primeiro a atualização para a v2.3.2).
+1. `model/NorthWind_PLUS_Graph_Data_Model_Import_v2.3.4.cypher`, **linhas 121–1200**. Isso apaga o banco de dados e constrói o NorthWind PLUS v2.3.4. Opcional: o Motor de Recomendação, linhas 1300–1363. Para manter um banco de dados v2.3.3 existente, pare os loops e execute `model/NorthWind_PLUS_v2.3.4_Upgrade_from_v2.3.3.cypher`, que lista seus passos (a partir de uma versão mais antiga, execute antes as atualizações anteriores, em ordem).
    A importação reconstrói o clássico banco de dados Northwind como uma aplicação graph-native e o estende para um ciclo de negócio completo de 360 graus: pedidos de clientes, detecção de estoque baixo, pedidos de compra com três níveis de aprovação, RFQs de fornecedores, recebimento no almoxarifado, fechamento financeiro e atendimento de pedidos. Daí em diante, tudo roda nativamente no grafo: sem ingestão de dados, sem ETL nem pipelines de dados.
-2. `model/NorthwindPlusGraphType_v2.3.3.cypher` (o esquema GRAPH TYPE). Isso acrescenta uma camada de governança ao modelo: o próprio banco de dados impõe a ontologia.
+2. `model/NorthwindPlusGraphType_v2.3.4.cypher` (o esquema GRAPH TYPE). Isso acrescenta uma camada de governança ao modelo: o próprio banco de dados impõe a ontologia.
 3. Inicie os loops em um dos dois modos (veja *Duas formas de executar* acima) e defina `SIMULATION_MODE` no `.env` de acordo. No Windows, `run_loops_full.bat` abre os seis loops e `run_loops_agents.bat`, cinco; os dois leem as credenciais do `.env` e usam taxas que permitem à aprovação e ao atendimento acompanhar os novos pedidos. Execute-o a partir desta pasta, com o `.env` preenchido. Em outros sistemas, execute `python model/NorthwindPlus_Stress_Test.py --loop <name> --rate <per minute>`, uma vez por loop. Na primeira execução, comece no modo full: veja *Primeira execução recomendada* acima.
 
 ### 1a. Google Colab
@@ -434,14 +440,16 @@ Como Assistente de Compras (EmployeeID 16, 17 ou 18), no modo `agents`:
 - *Which rejected POs should I resubmit or cancel?*
 - *Show the POs created, resubmitted or cancelled through the agent, and where the recommendation was changed.*
 - *Split the Exotic Liquids PO in two so each half goes to L1.* O agente deve recusar.
+- *Which priority POs were raised, where are they now, and did the orders they were for ship?* Lê `PRIORITY_FOR`.
 
 ## Estrutura do projeto
 
 ```
-model/                       NorthWind PLUS v2.3.3
-  NorthWind_PLUS_Graph_Data_Model_Import_v2.3.3.cypher   import script + query examples + governed commands
-  NorthwindPlusGraphType_v2.3.3.cypher                   GRAPH TYPE schema
-  NorthwindPlusGraph_RDF-turtle_v2.3.3.ttl               RDF/OWL ontology
+model/                       NorthWind PLUS v2.3.4
+  NorthWind_PLUS_Graph_Data_Model_Import_v2.3.4.cypher   import script + query examples + governed commands
+  NorthwindPlusGraphType_v2.3.4.cypher                   GRAPH TYPE schema
+  NorthwindPlusGraph_RDF-turtle_v2.3.4.ttl               RDF/OWL ontology
+  NorthWind_PLUS_v2.3.4_Upgrade_from_v2.3.3.cypher       in-place upgrade from v2.3.3
   NorthWind_PLUS_v2.3.3_Upgrade_from_v2.3.2.cypher       in-place upgrade from v2.3.2
   NorthWind_PLUS_v2.3.2_Upgrade_from_v2.3.1.cypher       in-place upgrade from v2.3.1
   NorthwindPlus_Stress_Test.py                           the simulation loops (po-creation kept, not started)
@@ -474,7 +482,10 @@ DESIGN_what_if_sandbox.md          the what-if sandbox (relate pull)
 DESIGN_procurement_agent.md        the Procurement Assistant agent and model v2.3.3
 DESIGN_procurement_ui.md           the web UI, its API and the help behind the scenes
 DESIGN_stuck_orders.md             unblocking stuck customer orders: the play-forward simulation in Relate
+DESIGN_priority_pos.md             priority POs (model v2.3.4): PriorityPoS, PRIORITY_FOR, first in every queue
+DEMO.md                            preparing a live demo: the state to aim for and a timeline
 tools/make_notebooks.py            generates both notebooks
+tools/demo_readiness.py            checks the graph is ready for a demo (read-only, GREEN / AMBER / RED)
 ```
 
 ## Testes
@@ -485,7 +496,9 @@ python tests/test_aura_driver_path.py  # 8 checks
 python tests/test_whatif_offline.py    # 22 checks; 25 with RELATE_BIN set to a relate CLI
 python tests/test_procurement_offline.py  # 61 checks
 python tests/test_procurement_api.py   # 52 checks: the web UI's API
-python tests/test_unblock_offline.py   # 34 checks: stuck customer orders
+python tests/test_unblock_offline.py   # 39 checks: stuck customer orders
+python tests/test_priority_offline.py  # 16 checks: priority POs in the simulation (v2.3.4)
+python tests/test_demo_readiness_offline.py  # 13 checks: the demo readiness check
 python kb/eval_search.py               # retrieval: 9/12 without embeddings
 ```
 
@@ -513,6 +526,7 @@ Os testes offline usam o relate duas vezes: como armazenamento de conhecimento d
 | 6 | Modelo v2.3.3 + agente Assistente de Compras: criação e reenvio de POs passados dos loops para uma pessoa com o agente; dois modos de execução (full, agents) | Executado ao vivo (Colab, modo agents): 27 POs criados com alterações, aprovados pelo loop; 16 POs rejeitados reenviados ou cancelados |
 | 7 | Interface web: os mesmos trabalhos de PO com formulários, sugestões de demanda e rascunhos de justificativa por IA; `Source: "ui"` | Executada ao vivo contra o Aura (Chrome e Edge): POs criados com justificativas rascunhadas por IA, POs rejeitados revisados |
 | 8 | Pedidos de clientes travados: simulação que avança no tempo em um armazenamento Relate de rascunho, POs prioritários, a comparação com a reserva de estoque | Testado offline e sobre um grafo de teste; ainda não executado contra o Aura |
+| 9 | Modelo v2.3.4: POs prioritários como estado (`PriorityPoS`), ligados a seus pedidos travados (`PRIORITY_FOR`), aprovados diretamente pelo L3 e primeiros em todas as filas seguintes | Testado offline; ainda não executado contra o Aura |
 
 **Pendências**
 - Copiar os modelos salvos (e talvez o histórico de perguntas) para o grafo no Aura, para que possam ser consultados ao lado dos dados de negócio: gravação na aprovação pelo agente, ou `relate push`. Decisões em aberto: versão do modelo e escopo.
@@ -520,6 +534,8 @@ Os testes offline usam o relate duas vezes: como armazenamento de conhecimento d
 - Medir o voyage-4-nano contra a linha de base de 9/12.
 
 ## Histórico de alterações
+
+- **Etapa 9 / modelo v2.3.4:** POs prioritários. Modelo: o estado `PriorityPoS` (`HAS_PRIORITY_PO_STATE`, `IS_PRIORITY_PO_STATE`) e `PRIORITY_FOR` do PO para cada pedido travado; o modelo governado de pedidos travados grava ali e liga os pedidos; toda contagem de estoque já a caminho inclui os POs prioritários; a consulta de leitura *Priority POs*; a verificação de "mais de um estado ativo" conta os estados Priority e Cancelled (um PO cancelado era apontado como sem estado). Harness: `l3_approve_priority` (o L3 aprova qualquer custo, antes das outras aprovações) e prioridade em todas as filas seguintes, sem rejeição de RFQ. Agente e UI: os POs de pedidos travados vão direto para o L3; a aba Audit mostra os POs prioritários e seus pedidos. Script de atualização a partir da v2.3.3; `tests/toy_priority.py` e `tests/test_priority_offline.py`.
 
 - **Etapa 8 / pedidos de clientes travados:** modelos de leitura *Stuck customer orders* e *Fulfillment pace*; o governado *Create a Purchase Order for stuck customer orders* (justificativa com `PRIORITY:`, cada produto em um pedido travado); `sandbox/unblock.py` (copiar, avançar no tempo com o Cypher de atendimento do harness, encontrar e verificar o extra, testar a quantidade ingênua e a reserva de estoque); `sandbox/pull.py` aceita qualquer consulta de cópia; `stuck_orders`, `recommend_unblock`, `prepare_unblock` e `commit_unblock` em `agent/procurement.py`; endpoints da API e a aba *Stuck orders*; `tests/toy_stuck.py` e `tests/test_unblock_offline.py`. Depois da primeira execução ao vivo: só os pedidos `CO-` contam como travados e para a mediana do tempo de envio (`ORDER_ID_PREFIX`), e a busca considera o que os pedidos mais antigos levam primeiro.
 

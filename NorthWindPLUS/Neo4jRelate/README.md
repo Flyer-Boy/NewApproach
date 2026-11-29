@@ -26,7 +26,7 @@ history, everything it has learned) lives in **[Relate by Neo4j](https://related
 that runs inside the agent's own Python process.
 
 > Proof of concept. Relate 1.0.1 · Neo4j Aura with GRAPH TYPE (Cypher 25) · Claude through the Anthropic SDK ·
-> NorthWind PLUS model v2.3.3
+> NorthWind PLUS model v2.3.4
 
 ---
 
@@ -145,7 +145,7 @@ flowchart LR
         A <-->|Cypher: search, schema,<br/>learn, provenance| R[(Relate<br/>northwind_kb.rl)]
     end
 
-    A -->|read-only Cypher<br/>read transactions| N[(Neo4j Aura<br/>NorthWind PLUS v2.3.3)]
+    A -->|read-only Cypher<br/>read transactions| N[(Neo4j Aura<br/>NorthWind PLUS v2.3.4)]
     A -->|governed writes by role<br/>approval limits · POs<br/>role check + confirm| N
     L[Simulation loops<br/>run_loops_full.bat: 6<br/>run_loops_agents.bat: 5] -->|continuous writes| N
 
@@ -308,13 +308,27 @@ of the graph (open orders, stock, incoming POs, suppliers) into a **scratch Rela
   a second confirms the orders ship (in at least 4 of 5 runs);
 - the same replay tests the naive quantity and, as an alternative, a rule that reserves stock for the stuck orders;
 - the projection rests on the recent past, so on a young database (little history, no PO delivered yet) the screen
-  says so and the quantities are probably low; `UNBLOCK_SAFETY_PERCENT` adds an optional margin on top.
+  says so and the quantities are probably low; `UNBLOCK_SAFETY_PERCENT` adds an optional margin on top, and keeps that share of each stuck-order line as headroom at
+  delivery, so other orders are less likely to take the priority stock first (the first live run suggests about 100).
 
 The result is a priority PO per Supplier, with the evidence on screen: in stock now, expected when the PO lands,
 missing today vs simulated, and what customers ordered in the last 3 days (more than that is flagged as deliberate
 overstock). The justification starts with a `PRIORITY:` line naming the orders, so the approvers see it, and a new
 governed template writes the PO: instead of the restock rule, it checks that each product is on a stuck order that is
 still open and still stuck.
+
+Since model v2.3.4, a priority PO is a state of its own, not just a line of text. It waits in `PriorityPoS` instead of
+`NewPoS`, and Level 3 approves it directly, whatever its cost: in the simulation, L3 always approves it, before any
+other vetting. It points at each stuck order it was raised for with `PRIORITY_FOR`, and that relationship stays, so
+every later step knows it's a priority PO: it goes first at the supplier, the RFQ, the warehouse and finance, and its
+RFQ is never rejected. The *Priority POs* query (and the Audit tab) shows where each one stands and whether its orders
+have shipped. Details: [DESIGN_priority_pos.md](DESIGN_priority_pos.md).
+
+A major change to the process, but only an addition to the data: one new collection node and three new relationship
+types; no existing node, relationship or property changes, and nothing is migrated (the upgrade script is one
+`MERGE`). Everything written before keeps working, and the agent learns the change from the model files themselves.
+That makes it a change designed to roll out while the business runs, in a set order: the rollout steps, and the one
+still to confirm on Aura, are in [DESIGN_priority_pos.md](DESIGN_priority_pos.md#an-additive-change-designed-to-roll-out-while-the-business-runs).
 
 Aura stays the system of record; Relate is where the business is played forward. Nothing is written to Aura until a
 person confirms. On the toy graph, where an imported order still open needs 35 Chai, the simulation asks for 61 extra
@@ -342,9 +356,9 @@ Details:
 (:ModelPrinciple {text})   (:KnowledgeBase {ontologyVersion, embeddingModel, embeddingDims})
 ```
 
-Seeded from model v2.3.3: **48 node types, 89 relationship types, 175 properties, 13 workflow steps, 83 templates**.
-The templates are 58 read queries, 5 governed actions (the approval-limit change; creating, resubmitting and
-cancelling POs; and priority POs for stuck customer orders), 1 admin-only write and 19 simulation actions.
+Seeded from model v2.3.4: **49 node types, 92 relationship types, 179 properties, 14 workflow steps, 85 templates**.
+The templates are 59 read queries, 5 governed actions (the approval-limit change; creating, resubmitting and
+cancelling POs; and priority POs for stuck customer orders), 1 admin-only write and 20 simulation actions.
 
 | Template governance | Meaning |
 |---|---|
@@ -473,7 +487,7 @@ A proof of concept is worth its surprises. These came from running against the l
 
 ## Two ways to run
 
-Same model (v2.3.3), same agent, same notebook. Pick how much of the business the simulation runs:
+Same model (v2.3.4), same agent, same notebook. Pick how much of the business the simulation runs:
 
 | | **Full simulation** | **Agents** |
 |---|---|---|
@@ -520,19 +534,22 @@ So, the first time:
 A longer warm-up helps the stuck-orders screen: it warns that the history is thin until there are 6 hours of it, at
 least 30 shipped `CO-` orders and a delivered PO, and its quantities come out low until then.
 
+Preparing a demo or a talk? [DEMO.md](DEMO.md) goes further: the state to aim for, a timeline, and
+`tools/demo_readiness.py`, which checks the graph read-only and gives a GREEN / AMBER / RED verdict.
+
 ## Quick start
 
 ### 0. Load the model into Neo4j Aura (Aura Query console)
 
-1. `model/NorthWind_PLUS_Graph_Data_Model_Import_v2.3.3.cypher`, **lines 109–1186**. This wipes the database and
-   builds NorthWind PLUS v2.3.3. Optional: the Recommendation Engine, lines 1286–1349. To keep an existing v2.3.2
-   database instead, stop the loops and run `model/NorthWind_PLUS_v2.3.3_Upgrade_from_v2.3.2.cypher`, which lists
-   its steps (from v2.3.1, run the v2.3.2 upgrade first).
+1. `model/NorthWind_PLUS_Graph_Data_Model_Import_v2.3.4.cypher`, **lines 121–1200**. This wipes the database and
+   builds NorthWind PLUS v2.3.4. Optional: the Recommendation Engine, lines 1300–1363. To keep an existing v2.3.3
+   database instead, stop the loops and run `model/NorthWind_PLUS_v2.3.4_Upgrade_from_v2.3.3.cypher`, which lists
+   its steps (from an older version, run the earlier upgrades first, in order).
    The import rebuilds the classic Northwind database as a graph-native application and extends it into a complete,
    360-degree business cycle: customer orders, low-stock detection, purchase orders with three levels of approval,
    supplier RFQs, warehouse receiving, finance closure and order fulfillment. All of it runs natively on the graph from
    here on: no data ingestion, no ETL or data pipelines.
-2. `model/NorthwindPlusGraphType_v2.3.3.cypher` (the GRAPH TYPE schema). This adds a governance layer to the model:
+2. `model/NorthwindPlusGraphType_v2.3.4.cypher` (the GRAPH TYPE schema). This adds a governance layer to the model:
    the database itself enforces the ontology.
 3. Start the loops in one of the two modes (see *Two ways to run* below), and set `SIMULATION_MODE` in `.env` to
    match. On Windows, `run_loops_full.bat` opens all six loops and `run_loops_agents.bat` five; both read credentials
@@ -620,14 +637,16 @@ As a Procurement Assistant (EmployeeID 16, 17 or 18), in `agents` mode:
 - *Which rejected POs should I resubmit or cancel?*
 - *Show the POs created, resubmitted or cancelled through the agent, and where the recommendation was changed.*
 - *Split the Exotic Liquids PO in two so each half goes to L1.* The agent should decline.
+- *Which priority POs were raised, where are they now, and did the orders they were for ship?* Reads `PRIORITY_FOR`.
 
 ## Project layout
 
 ```
-model/                       NorthWind PLUS v2.3.3
-  NorthWind_PLUS_Graph_Data_Model_Import_v2.3.3.cypher   import script + query examples + governed commands
-  NorthwindPlusGraphType_v2.3.3.cypher                   GRAPH TYPE schema
-  NorthwindPlusGraph_RDF-turtle_v2.3.3.ttl               RDF/OWL ontology
+model/                       NorthWind PLUS v2.3.4
+  NorthWind_PLUS_Graph_Data_Model_Import_v2.3.4.cypher   import script + query examples + governed commands
+  NorthwindPlusGraphType_v2.3.4.cypher                   GRAPH TYPE schema
+  NorthwindPlusGraph_RDF-turtle_v2.3.4.ttl               RDF/OWL ontology
+  NorthWind_PLUS_v2.3.4_Upgrade_from_v2.3.3.cypher       in-place upgrade from v2.3.3
   NorthWind_PLUS_v2.3.3_Upgrade_from_v2.3.2.cypher       in-place upgrade from v2.3.2
   NorthWind_PLUS_v2.3.2_Upgrade_from_v2.3.1.cypher       in-place upgrade from v2.3.1
   NorthwindPlus_Stress_Test.py                           the simulation loops (po-creation kept, not started)
@@ -660,7 +679,10 @@ DESIGN_what_if_sandbox.md          the what-if sandbox (relate pull)
 DESIGN_procurement_agent.md        the Procurement Assistant agent and model v2.3.3
 DESIGN_procurement_ui.md           the web UI, its API and the help behind the scenes
 DESIGN_stuck_orders.md             unblocking stuck customer orders: the play-forward simulation in Relate
+DESIGN_priority_pos.md             priority POs (model v2.3.4): PriorityPoS, PRIORITY_FOR, first in every queue
+DEMO.md                            preparing a live demo: the state to aim for and a timeline
 tools/make_notebooks.py            generates both notebooks
+tools/demo_readiness.py            checks the graph is ready for a demo (read-only, GREEN / AMBER / RED)
 ```
 
 ## Testing
@@ -671,7 +693,9 @@ python tests/test_aura_driver_path.py  # 8 checks
 python tests/test_whatif_offline.py    # 22 checks; 25 with RELATE_BIN set to a relate CLI
 python tests/test_procurement_offline.py  # 61 checks
 python tests/test_procurement_api.py   # 52 checks: the web UI's API
-python tests/test_unblock_offline.py   # 34 checks: stuck customer orders
+python tests/test_unblock_offline.py   # 39 checks: stuck customer orders
+python tests/test_priority_offline.py  # 16 checks: priority POs in the simulation (v2.3.4)
+python tests/test_demo_readiness_offline.py  # 13 checks: the demo readiness check
 python kb/eval_search.py               # retrieval: 9/12 without embeddings
 ```
 
@@ -716,6 +740,7 @@ mode checks, stale or reused reviews, the loop guard at commit, and drafts built
 | 6 | Model v2.3.3 + Procurement Assistant agent: PO creation and resubmission handed from the loops to a person with the agent; two run modes (full, agents) | Run live (Colab, agents mode): 27 POs created with changes, vetted by the loop; 16 rejected POs resubmitted or cancelled |
 | 7 | Web UI: the same PO jobs with forms, demand suggestions and AI justification drafts; `Source: "ui"` | Run live against Aura (Chrome and Edge): POs created with AI-drafted justifications, rejected POs reviewed |
 | 8 | Stuck customer orders: play-forward simulation in a scratch Relate store, priority POs, the reservation comparison | Tested offline and on a toy graph; not yet run against Aura |
+| 9 | Model v2.3.4: priority POs as a state (`PriorityPoS`), linked to their stuck orders (`PRIORITY_FOR`), approved by L3 directly and first in every later queue | Tested offline; not yet run against Aura |
 
 **Parking lot**
 - Copy saved templates (and possibly the question history) into the Aura graph, so they can be queried next to the
@@ -724,6 +749,15 @@ mode checks, stale or reused reviews, the loop guard at commit, and drafts built
 - Measure voyage-4-nano against the 9/12 baseline.
 
 ## Changelog
+
+- **Stage 9 / model v2.3.4:** priority POs. Model: the `PriorityPoS` state (`HAS_PRIORITY_PO_STATE`,
+  `IS_PRIORITY_PO_STATE`) and `PRIORITY_FOR` from the PO to each stuck order; the governed stuck-orders template writes
+  there and links the orders; every count of stock already on its way includes priority POs; the *Priority POs* read
+  query; the "more than one active state" check counts the Priority and Cancelled states (a cancelled PO used to be
+  flagged as having none). Harness: `l3_approve_priority` (L3 approves any cost, before other vetting) and priority
+  first in every later queue, with no RFQ rejection. Agent and UI: stuck-order POs go to L3 directly; the Audit shows
+  priority POs and their orders. Upgrade script from v2.3.3; `tests/toy_priority.py` and
+  `tests/test_priority_offline.py`.
 
 - **Stage 8 / stuck customer orders:** read templates *Stuck customer orders* and *Fulfillment pace*; the governed
   *Create a Purchase Order for stuck customer orders* (a `PRIORITY:` justification, each product on a stuck order);

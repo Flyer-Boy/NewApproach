@@ -5,6 +5,10 @@ Status: **built**: templates, `sandbox/unblock.py`, the governed write, API and 
 run against Aura**. Model v2.3.3 (no schema change). Builds on the web UI
 ([DESIGN_procurement_ui.md](DESIGN_procurement_ui.md)) and the what-if sandbox ([DESIGN_what_if_sandbox.md](DESIGN_what_if_sandbox.md)).
 
+Model v2.3.4 makes the priority PO a state of its own: the governed write puts it in `PriorityPoS` (not `NewPoS`),
+linked to its stuck orders with `PRIORITY_FOR`, and Level 3 approves it directly. See
+[DESIGN_priority_pos.md](DESIGN_priority_pos.md).
+
 ## The problem
 
 The order-fulfillment loop ships **the oldest open order whose every line is in stock right now** and skips the
@@ -150,5 +154,15 @@ same thing later ("which customer orders are stuck, and what would free them?").
   database (few own orders shipped, a short window, no PO delivered yet) it under-estimates the competition. The pace
   template now reports how much history it rests on (`ShippedOwn`, `ObservedHours`); the screen warns in plain words,
   and `UNBLOCK_SAFETY_PERCENT` adds an optional margin on top of the simulated quantity (verified by the replay like
-  the rest).
+  the rest). With a margin set, every line of a stuck order also gets enough to leave that percentage of the stuck
+  quantity as headroom at delivery time, including lines the plan expects to be in stock (simulated 0); a product
+  with enough headroom already still gets nothing.
+- **First live run of v2.3.4 (27 Nov 2026), with no margin.** 16 priority POs for 6 stuck orders were all delivered
+  and closed, but only 2 of the orders shipped. Three read-only queries showed why: no blocking product was
+  discontinued, and nothing was left on order. Other orders took the priority stock between deliveries (Escargots de
+  Bourgogne: 41 arrived for 23 needed, and 41 went to 3 other orders), and one line the plan expected to be in stock
+  (Chef Anton's Cajun Seasoning) was drained to 1 unit short. Two assumptions broke: the replay lands every extra at
+  one delivery time, while 16 POs from several Suppliers arrived one by one; and delivered stock isn't held for the
+  orders a priority PO is `PRIORITY_FOR`. Next step: rerun with `UNBLOCK_SAFETY_PERCENT` (hindsight from this run
+  suggests about 100%) before considering a reservation in the model.
 - **Agent tool:** not yet. `recommend_unblock` / `prepare_unblock` / `commit_unblock` are ready for one.
