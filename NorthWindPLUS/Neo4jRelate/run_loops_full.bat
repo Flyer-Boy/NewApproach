@@ -5,7 +5,7 @@
 :: For the mode where a Procurement Assistant and the agent take over PO creation and resubmission, use run_loops_agents.bat.
 :: Keep this file in the project folder (next to .env and model\).
 :: --rate is executions per minute; these rates let vetting and fulfillment keep up with new customer orders.
-cd /d "%~dp0"
+ 
 
 :: Credentials come from .env (NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD, NEO4J_DATABASE), so this file holds no secrets.
 :: Lines starting with # are skipped. Write .env lines as NAME=value, with no spaces around "=" and no quotes.
@@ -30,7 +30,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-start "Customer Order Loop" cmd /k "set /p =Press ENTER to start the Customer Order Loop (Ctrl+C stops it): & "%PYTHON%" model\NorthwindPlus_Stress_Test.py --loop customer-order --rate 6"
+start "Customer Order Loop" cmd /k "set /p =Press ENTER to start the Customer Order Loop (Ctrl+C stops it): & "%PYTHON%" model\NorthwindPlus_Stress_Test.py --loop customer-order --rate 15"
 start "PO Creation Loop" cmd /k "set /p =Press ENTER to start the PO Creation Loop (Ctrl+C stops it): & "%PYTHON%" model\NorthwindPlus_Stress_Test.py --loop po-creation --rate 1"
 start "PO Vetting Loop" cmd /k "set /p =Press ENTER to start the PO Vetting Loop (Ctrl+C stops it): & "%PYTHON%" model\NorthwindPlus_Stress_Test.py --loop po-vetting --rate 12"
 start "RFQ Creation and Vetting Loop" cmd /k "set /p =Press ENTER to start the RFQ Creation and Vetting Loop (Ctrl+C stops it): & "%PYTHON%" model\NorthwindPlus_Stress_Test.py --loop rfq-vetting --rate 12"

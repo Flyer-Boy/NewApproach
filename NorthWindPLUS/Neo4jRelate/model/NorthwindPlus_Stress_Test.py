@@ -306,7 +306,7 @@ PO_VETTING_ACTIONS: list[VettingAction] = [
         _PRIORITY_WAITING,
     ),
     VettingAction(
-        "l1_reject", 1,
+        "l1_reject", 0.35,
         _po_level_eligibility("Level1Approver", "", _L1_NOT_VETTED, "POCost > ro.ApprovalBase"),
         f"""
         MATCH (l:Employee)<-[:IS_ACTIVE_ROLE]-(ro:RolE {{Title:"Level1Approver"}}), (a:RejectedPoS {{Name:"RejectedPoS"}})
@@ -364,7 +364,7 @@ PO_VETTING_ACTIONS: list[VettingAction] = [
         """,
     ),
     VettingAction(
-        "l2_reject", 1,
+        "l2_reject", 0.30,
         _po_level_eligibility("Level2Approver", "", f"{_L2_PREREQ} AND {_L2_NOT_VETTED}", "POCost > ro.ApprovalBase"),
         f"""
         MATCH (l:Employee)<-[:IS_ACTIVE_ROLE]-(ro:RolE {{Title:"Level2Approver"}}), (a:RejectedPoS {{Name:"RejectedPoS"}})
@@ -422,7 +422,7 @@ PO_VETTING_ACTIONS: list[VettingAction] = [
         """,
     ),
     VettingAction(
-        "l3_reject", 1,
+        "l3_reject", 0.25,
         _po_level_eligibility("Level3Approver", "", f"{_L3_PREREQ} AND {_L3_NOT_VETTED}", "POCost > ro.ApprovalBase AND POCost <= ro.ApprovalLimit"),
         f"""
         MATCH (l:Employee)<-[:IS_ACTIVE_ROLE]-(ro:RolE {{Title:"Level3Approver"}}), (a:RejectedPoS {{Name:"RejectedPoS"}})
@@ -673,7 +673,7 @@ RFQ_VETTING_ACTIONS: list[VettingAction] = [
         """,
     ),
     VettingAction(
-        "rfq_reject", 1,
+        "rfq_reject", 0.50,
         f"""
         MATCH (:SubmittedPoS)-[]->(po:PurchaseOrder)-[:HAS_SUPPLIER_NEW_RFQ]->(pnr)-[r:IS_SUPPLIER_NEW_RFQ]->(rfq:RFQ)-[rfi:HAS_RFQ_ITEM]-(p)<-[poi:HAS_PO_ITEM]-(po)
         WHERE {BUDGET_FITS_CONDITION} AND NOT EXISTS {{ (po)-[:PRIORITY_FOR]->() }}

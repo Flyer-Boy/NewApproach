@@ -693,7 +693,7 @@ python tests/test_aura_driver_path.py  # 8 checks
 python tests/test_whatif_offline.py    # 22 checks; 25 with RELATE_BIN set to a relate CLI
 python tests/test_procurement_offline.py  # 61 checks
 python tests/test_procurement_api.py   # 52 checks: the web UI's API
-python tests/test_unblock_offline.py   # 39 checks: stuck customer orders
+python tests/test_unblock_offline.py   # 43 checks: stuck customer orders
 python tests/test_priority_offline.py  # 16 checks: priority POs in the simulation (v2.3.4)
 python tests/test_demo_readiness_offline.py  # 13 checks: the demo readiness check
 python kb/eval_search.py               # retrieval: 9/12 without embeddings

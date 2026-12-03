@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/api.ts","./src/main.tsx","./src/components/actionbar.tsx","./src/components/logo.tsx","./src/components/pocard.tsx","./src/components/reviewdialog.tsx","./src/screens/audit.tsx","./src/screens/rejected.tsx","./src/screens/restock.tsx","./src/screens/signin.tsx","./src/screens/stuck.tsx","./vite.config.ts"],"version":"5.9.3"}

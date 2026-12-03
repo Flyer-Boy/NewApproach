@@ -1,20 +1,7 @@
 # Design: a web UI for the Procurement Assistant
 
 Status: **built**: refactor, `$source`, rebuild trigger, demand template, API (`api/`), React app (`ui/`), `run_ui.bat`.
-Tested offline (60 + 40 checks), clicked through on the toy graph, and **run live against Aura** (Chrome and Edge).
-Model v2.3.3.
-
-Changes after the first live run:
-- **Who raised each rejected PO.** The resubmission recommendation returns `RaisedBy` (EmployeeID, name, Source), so
-  the agent sees it too. Rejected POs stay one shared queue: any Procurement Assistant may resubmit or cancel any of
-  them; the screen and the template's comment say so.
-- **Restock cards start left out;** the person includes the POs to create now. The Review button sits in a bar
-  pinned to the bottom of the window.
-- **Every screen reloads after a write,** and the page scrolls to the result.
-- **Drafts use the agent's model** (`DRAFT_MODEL` overrides) with room to answer; a failed or empty draft shows its
-  reason on screen.
-- **`index.html` is served with `Cache-Control: no-cache`,** so a browser never keeps running a previous build.
-- **The Aura connection is retried** (`agent/aura.py`): Aura briefly had no server for reads during the first run.
+Tested offline (60 + 38 checks) and clicked through on the toy graph; **not yet run against Aura**. Model v2.3.3.
 Builds on [DESIGN_procurement_agent.md](DESIGN_procurement_agent.md).
 
 ## Goal

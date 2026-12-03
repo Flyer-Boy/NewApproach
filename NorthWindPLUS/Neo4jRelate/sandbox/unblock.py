@@ -31,6 +31,10 @@ Steps:
 The fulfillment Cypher is the harness's own (model/NorthwindPlus_Stress_Test.py), minus the APOC locks. Time moves in
 ticks of one minute (longer when the PO lead time is long, so a replay stays around 600 ticks at most); the pace (orders shipped and received per hour, PO lead time, median time to ship) and the shapes of
 new orders come from the live graph's last few days ("Fulfillment pace" template). Results are estimates.
+
+The runs are independent (each on its own copy, with its own seed), so they run in worker processes, one per CPU by
+default (UNBLOCK_WORKERS overrides; 1 = one after another). The reservation runs start with the baseline runs, since
+they need nothing from them. The result's "timings" says where the time went.
 """
 from __future__ import annotations
 
@@ -41,7 +45,10 @@ import random
 import shutil
 import statistics
 import sys
+import time
 import uuid
+from concurrent.futures import ProcessPoolExecutor
+import multiprocessing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -253,6 +260,63 @@ def _copy(src: Path, dst: Path):
     shutil.copy2(src, dst)
 
 
+def _run_one(job: dict) -> dict:
+    """One replay on its own copy of the pulled store. Top level so a worker process can run it (each run is
+    independent: its own copy, its own seed)."""
+    baseline, copy = Path(job["baseline"]), Path(job["copy"])
+    _copy(baseline, copy)
+    try:
+        return replay(copy, job["pace"], job["fulfil"], random.Random(job["seed"]), job["ticks"], job["ids"],
+                      job["deliveries"], record_at=job["record_at"], record_pids=job["record_pids"],
+                      reserve=job["reserve"], customers=job["customers"])
+    finally:
+        for f in copy.parent.glob(copy.name + "*"):
+            shutil.rmtree(f) if f.is_dir() else f.unlink()
+
+
+def _workers(runs: int) -> int:
+    """How many replays run at once: UNBLOCK_WORKERS if set (1 = one after another), else one per CPU, at most
+    two batches' worth (baseline and reservation runs start together)."""
+    raw = (os.environ.get("UNBLOCK_WORKERS") or "").split("#", 1)[0].strip()
+    if raw:
+        try:
+            return max(1, int(raw.split()[0]))
+        except ValueError:
+            raise ValueError(f"UNBLOCK_WORKERS in .env must be a whole number, for example UNBLOCK_WORKERS=4 "
+                             f"(found {os.environ.get('UNBLOCK_WORKERS')!r}).") from None
+    return max(1, min(os.cpu_count() or 1, 2 * runs))
+
+
+class _Runner:
+    """Runs replays in worker processes (spawned, the same on Windows, Linux and macOS), or one after another
+    when there is one worker or no pool can be started."""
+
+    def __init__(self, workers: int):
+        self.workers, self.pool, self.note = workers, None, None
+        if workers > 1:
+            try:
+                self.pool = ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn"))
+            except Exception as e:          # a sandboxed host without process support: still answer, just slower
+                self.workers, self.note = 1, f"ran one replay at a time ({type(e).__name__}: {e})"
+
+    def submit(self, jobs: list[dict]) -> list:
+        if self.pool:
+            return [self.pool.submit(_run_one, j) for j in jobs]
+        return [_Done(_run_one(j)) for j in jobs]
+
+    def close(self):
+        if self.pool:
+            self.pool.shutdown(wait=True, cancel_futures=True)
+
+
+class _Done:
+    def __init__(self, value):
+        self.value = value
+
+    def result(self):
+        return self.value
+
+
 def _pct(values: list[float], q: float) -> float:
     v = sorted(values)
     return v[max(0, math.ceil(q * len(v)) - 1)]
@@ -311,6 +375,19 @@ def history_notes(pace_row: dict, pace: "Pace") -> list[str]:
     return notes
 
 
+def env_percent(name: str) -> float:
+    """A percentage setting from .env. Tolerates a comment typed after the value on the same line ("100  # ..."),
+    since the .env loaders differ on inline comments, and says plainly what's wrong otherwise."""
+    raw = os.environ.get(name) or ""
+    value = raw.split("#", 1)[0].strip()
+    if not value:
+        return 0.0
+    try:
+        return float(value.split()[0])
+    except ValueError:
+        raise ValueError(f"{name} in .env must be a number, for example {name}=100 (found {raw!r}). "
+                         f"Put any comment on its own line, starting with #.") from None
+
 def simulate(stuck: list[dict], pace_row: dict, aura=None, runs: int = 5, method: str = "auto",
              source_store: Path | None = None, keep: bool = False, safety_percent: float | None = None) -> dict:
     """stuck: rows of the "Stuck customer orders" template (oldest first). pace_row: the "Fulfillment pace" row
@@ -318,9 +395,11 @@ def simulate(stuck: list[dict], pace_row: dict, aura=None, runs: int = 5, method
     plays it forward, and returns the proposal, the evidence and the reservation comparison."""
     from pull import pull     # sandbox/ is on sys.path when the agent or the API imports this module
 
+    t_start = time.perf_counter()
+    timings: dict[str, float] = {}
     pace = Pace(pace_row)
     if safety_percent is None:
-        safety_percent = float(os.environ.get("UNBLOCK_SAFETY_PERCENT") or 0)
+        safety_percent = env_percent("UNBLOCK_SAFETY_PERCENT")
     fulfil, fulfil_reserve = load_fulfillment()
     run_dir = SCRATCH / f"unblock-{uuid.uuid4().hex[:8]}"
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -331,6 +410,7 @@ def simulate(stuck: list[dict], pace_row: dict, aura=None, runs: int = 5, method
             source = {"method": "copy of a local store", "pulled_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         else:
             source = pull(baseline, aura=aura, method=method, query=PULL_QUERY)
+        timings["pull"] = time.perf_counter() - t_start
 
         ids = [s["OrderID"] for s in stuck]
         pids = sorted({l["ProductID"] for s in stuck for l in s["Lines"]})
@@ -353,19 +433,23 @@ def simulate(stuck: list[dict], pace_row: dict, aura=None, runs: int = 5, method
         for l in po_lines:
             on_order[l["pid"]] = on_order.get(l["pid"], 0) + int(l["qty"])
 
-        def one(seed: int, deliveries, ticks, record=False, reserve=False):
-            copy = run_dir / f"run-{seed}-{uuid.uuid4().hex[:6]}.rl"
-            _copy(baseline, copy)
-            try:
-                return replay(copy, pace, fulfil_reserve if reserve else fulfil, random.Random(seed), ticks, ids,
-                              deliveries, record_at=T if record else None, record_pids=pids if record else None,
-                              reserve=reserve, customers=customers)
-            finally:
-                for f in run_dir.glob(copy.name + "*"):
-                    shutil.rmtree(f) if f.is_dir() else f.unlink()
+        def job(seed: int, deliveries, ticks, record=False, reserve=False) -> dict:
+            return {"baseline": str(baseline), "copy": str(run_dir / f"run-{seed}-{uuid.uuid4().hex[:6]}.rl"),
+                    "pace": pace, "fulfil": fulfil_reserve if reserve else fulfil, "seed": seed, "ticks": ticks,
+                    "ids": ids, "deliveries": deliveries, "record_at": T if record else None,
+                    "record_pids": pids if record else None, "reserve": reserve, "customers": customers}
+
+        def batch(jobs_by_seed: dict) -> dict:
+            futures = runner.submit(list(jobs_by_seed.values()))
+            return {s: f.result() for s, f in zip(jobs_by_seed, futures)}
 
         seeds = list(range(1, runs + 1))
-        base_runs = {s: one(s, existing, long_h, record=True) for s in seeds}
+        runner = _Runner(_workers(runs))
+        # The reservation comparison needs nothing from the baseline, so both start together.
+        t0 = time.perf_counter()
+        reserve_futures = runner.submit([job(s, existing, long_h, reserve=True) for s in seeds])
+        base_runs = batch({s: job(s, existing, long_h, record=True) for s in seeds})
+        timings["baseline"] = time.perf_counter() - t0
 
         # Orders that ship anyway within the horizon in most runs need nothing extra.
         frees_itself = [o for o in ids if sum(1 for s in seeds if base_runs[s]["shipped"].get(o, 10**9) <= H) >= math.ceil(0.8 * runs)]
@@ -402,7 +486,7 @@ def simulate(stuck: list[dict], pace_row: dict, aura=None, runs: int = 5, method
             deliveries = {k: list(v) for k, v in existing.items()}
             deliveries.setdefault(T, []).extend({"pid": p, "qty": q, "extra": True} for p, q in extras.items()
                                                 if q > 0 and p not in unbuyable)
-            verify = {s: one(s, deliveries, H) for s in seeds}
+            verify = batch({s: job(s, deliveries, H) for s in seeds})
             failing = [o for o in targets if sum(1 for s in seeds if verify[s]["shipped"].get(o["OrderID"], 10**9) <= H)
                        < math.ceil(0.8 * runs)]
             if not failing or rounds >= 3:
@@ -418,10 +502,18 @@ def simulate(stuck: list[dict], pace_row: dict, aura=None, runs: int = 5, method
         naive_deliveries = {k: list(v) for k, v in existing.items()}
         naive_deliveries.setdefault(T, []).extend({"pid": p, "qty": q, "extra": True} for p, q in naive_extra.items()
                                                   if q > 0 and p not in unbuyable)
-        naive_runs = {s: one(s, naive_deliveries, H) for s in seeds} if targets else {}
-
-        reserve_runs = {s: one(s, existing, long_h, reserve=True) for s in seeds}
+        timings["verify"] = time.perf_counter() - t0 - timings["baseline"]
+        t1 = time.perf_counter()
+        naive_runs = batch({s: job(s, naive_deliveries, H) for s in seeds}) if targets else {}
+        timings["naive"] = time.perf_counter() - t1
+        t2 = time.perf_counter()
+        reserve_runs = {s: f.result() for s, f in zip(seeds, reserve_futures)}
+        timings["reservationWait"] = time.perf_counter() - t2   # what was left of it after the other phases
     finally:
+        try:
+            runner.close()
+        except NameError:          # failed before the runner started
+            pass
         if not keep:
             shutil.rmtree(run_dir, ignore_errors=True)
 
@@ -484,6 +576,9 @@ def simulate(stuck: list[dict], pace_row: dict, aura=None, runs: int = 5, method
             "shippedPerHour": round(pace.ship_per_min * 60, 2), "receivedPerHour": round(pace.arrive_per_min * 60, 2),
             "medianShipMinutes": pace.median_ship, "poLeadMinutes": pace.lead, "poLeadMeasured": pace.lead_measured,
             "verifyRounds": rounds, "safetyPercent": safety_percent},
+        "timings": {**{k: round(v, 1) for k, v in timings.items()}, "total": round(time.perf_counter() - t_start, 1),
+                    "workers": runner.workers, "replays": 2 * runs + rounds * runs + (runs if naive_runs else 0),
+                    "note": runner.note},
         "history": {"shippedOwn": pace_row.get("ShippedOwn"), "observedHours": pace_row.get("ObservedHours"),
                     "poDelivered": pace_row.get("PODelivered"), "notes": history_notes(pace_row, pace)},
         "orders": orders_out, "lines": lines, "proposals": list(proposals.values()),

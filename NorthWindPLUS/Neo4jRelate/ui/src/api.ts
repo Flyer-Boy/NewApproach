@@ -86,6 +86,8 @@ export type Unblock = {
   assumptions?: { runs: number; tickMinutes: number; deliveryMinute: number; horizonMinutes: number; comparisonMinutes: number;
                   shippedPerHour: number; receivedPerHour: number; medianShipMinutes: number; poLeadMinutes: number;
                   poLeadMeasured: boolean; safetyPercent: number };
+  timings?: { pull: number; baseline: number; verify: number; naive: number; reservationWait: number; total: number;
+             workers: number; replays: number; note: string | null };
   history?: { shippedOwn: number | null; observedHours: number | null; poDelivered: number | null; notes: string[] };
   orders: { OrderID: string; Customer: string | null; WaitingHours: number; PastRequiredDate: boolean; Value: number;
             status: string; withoutExtra: ShipStats; withExtra: ShipStats | null; withNaiveExtra: ShipStats | null;

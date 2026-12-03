@@ -183,6 +183,13 @@ export default function Stuck({ drafts }: { drafts: boolean }) {
           (PO lead time{a.poLeadMeasured ? "" : ", estimated"}), counted as freed if the order ships within {a.horizonMinutes} min;
           {" "}{a.shippedPerHour} orders shipped and {a.receivedPerHour} received per hour
           {a.safetyPercent > 0 ? `; a ${a.safetyPercent}% safety margin is added to the simulated quantities` : ""}. Estimates.
+          {sim.timings && (
+            <>
+              {" "}Took {sim.timings.total} s: copy from Aura {sim.timings.pull} s, then {sim.timings.replays} replays on
+              {" "}{sim.timings.workers} worker{sim.timings.workers === 1 ? "" : "s"} (baseline and reservation {sim.timings.baseline} s,
+              {" "}check {sim.timings.verify} s, naive {sim.timings.naive} s){sim.timings.note ? `; ${sim.timings.note}` : ""}.
+            </>
+          )}
         </Text>
       )}
       {sim?.reservation && (

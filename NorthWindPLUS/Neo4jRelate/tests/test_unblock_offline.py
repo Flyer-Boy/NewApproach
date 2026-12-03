@@ -6,6 +6,7 @@ holding tests/toy_stuck.py stands in for Aura.
   python tests/test_unblock_offline.py
 """
 import shutil
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -156,6 +157,31 @@ def main():
     p50 = {l["product"]: l for l in unblock.simulate(*p_in, aura=plenty, method="driver", safety_percent=50)["lines"]}
     check("margin 50%: a line with enough headroom already (Aniseed Syrup 25, ~44 at delivery) still gets 0",
           p50["Aniseed Syrup"]["extra"] == 0)
+
+    # Parallel replays give the same answer as one-at-a-time replays (same seeds), and report where the time went
+    os.environ["UNBLOCK_WORKERS"] = "1"
+    seq = unblock.simulate(*a.inputs(), aura=a, method="driver")
+    os.environ["UNBLOCK_WORKERS"] = "2"
+    par = unblock.simulate(*a.inputs(), aura=a, method="driver")
+    del os.environ["UNBLOCK_WORKERS"]
+    strip = lambda r: {k: r[k] for k in ("lines", "orders", "proposals", "reservation")}
+    check("2 workers: same lines, orders, proposals and reservation comparison as 1 worker", strip(seq) == strip(par))
+    tm = par["timings"]
+    check("timings: per phase, the total, how many workers and replays",
+          tm["workers"] == 2 and seq["timings"]["workers"] == 1 and tm["replays"] >= 20
+          and all(k in tm for k in ("pull", "baseline", "verify", "naive", "reservationWait", "total")))
+
+    # The margin setting tolerates a comment typed after the value in .env, and says plainly what's wrong otherwise
+    os.environ["UNBLOCK_TEST_PERCENT"] = "100  # add this % on top of the simulated quantities"
+    check("UNBLOCK_SAFETY_PERCENT: '100  # comment' in .env reads as 100", unblock.env_percent("UNBLOCK_TEST_PERCENT") == 100)
+    os.environ["UNBLOCK_TEST_PERCENT"] = "lots"
+    try:
+        unblock.env_percent("UNBLOCK_TEST_PERCENT")
+        bad = None
+    except ValueError as e:
+        bad = str(e)
+    check("...and a value that isn't a number names the setting and the fix", bool(bad) and "UNBLOCK_TEST_PERCENT=100" in bad)
+    del os.environ["UNBLOCK_TEST_PERCENT"]
 
     # 4. The governed template
     w = StandIn()

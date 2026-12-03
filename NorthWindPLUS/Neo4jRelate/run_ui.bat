@@ -3,7 +3,7 @@
 :: Same governed Cypher as the AI agent and the simulation loops; every PO written here records Source "ui".
 :: Needs SIMULATION_MODE=agents in .env and the loops started with run_loops_agents.bat (in full mode the UI explains
 :: why it can't write). Keep this file in the project folder (next to .env, api\ and ui\).
-cd /d "%~dp0"
+ 
 
 if not exist ".env" (
     echo .env not found in %CD% - copy .env.example to .env and fill it in.

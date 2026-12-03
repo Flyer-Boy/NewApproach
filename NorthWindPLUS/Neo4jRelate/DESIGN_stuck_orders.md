@@ -157,6 +157,11 @@ same thing later ("which customer orders are stuck, and what would free them?").
   the rest). With a margin set, every line of a stuck order also gets enough to leave that percentage of the stuck
   quantity as headroom at delivery time, including lines the plan expects to be in stock (simulated 0); a product
   with enough headroom already still gets nothing.
+- **Speed.** At higher loop rates (18 Customer Orders a minute) the replays took several minutes: each simulated minute
+  adds and ships more orders, over an open-order queue that keeps growing. The runs are independent, so they now run in
+  worker processes (one per CPU by default; `UNBLOCK_WORKERS` overrides, 1 = one after another), and the reservation
+  runs start with the baseline. On a 2-CPU test machine a busy replay went from 42.6 s to 24.4 s. The result reports
+  per-phase timings, shown under the assumptions in the UI.
 - **First live run of v2.3.4 (27 Nov 2026), with no margin.** 16 priority POs for 6 stuck orders were all delivered
   and closed, but only 2 of the orders shipped. Three read-only queries showed why: no blocking product was
   discontinued, and nothing was left on order. Other orders took the priority stock between deliveries (Escargots de
