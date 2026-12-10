@@ -4,8 +4,10 @@
 :: agent\agent.py --as-employee 16 --mode agents), so the PO Creation loop isn't started and PO Vetting runs with --no-resubmit.
 :: Set SIMULATION_MODE=agents in .env. For the full six-loop simulation, use run_loops_full.bat.
 :: Keep this file in the project folder (next to .env and model\).
-:: --rate is executions per minute; these rates let vetting and fulfillment keep up with new customer orders.
- 
+:: --rate is executions per minute. Customer orders arrive a little faster than fulfillment ships them, so the open-order
+:: queue grows slowly and some orders get stuck: what the Stuck orders screen and priority POs are for. Lower the
+:: Customer Order rate to 6 (the earlier rate) if you want few stuck orders.
+cd /d "%~dp0"
 
 :: Credentials come from .env (NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD, NEO4J_DATABASE), so this file holds no secrets.
 :: Lines starting with # are skipped. Write .env lines as NAME=value, with no spaces around "=" and no quotes.

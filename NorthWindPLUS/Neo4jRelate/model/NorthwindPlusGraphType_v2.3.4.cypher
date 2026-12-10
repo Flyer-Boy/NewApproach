@@ -3,6 +3,9 @@
 //   - New state: PriorityPoS (HAS_PRIORITY_PO_STATE, IS_PRIORITY_PO_STATE). Level 3 approves these directly.
 //   - New PRIORITY_FOR (Date, Source) from the PurchaseOrder to each Order it was raised to free.
 //   Nothing existing changes, so data written before v2.3.4 stays valid.
+//   - Correction: IS_ACTIVE_ROLE holds only StartDate (the role held now); its unused EndDate is removed.
+//     A role that ends becomes WAS_PAST_ROLE (StartDate, EndDate, Comment -- all required). Declared, not yet
+//     created by any script (see note 7).
 // v2.3.3: audit trail for agents and people acting side by side with the simulation loops:
 //   - PO_CREATED_BY gets Date, Justification and Source; HAS_PO_ITEM gets RecommendedQt (what an agent proposed,
 //     next to POqt, what was ordered); HAS_PREVIOUS_PO gets Date and Source.
@@ -69,6 +72,14 @@
 //    This schema declares what the scripts actually create. Renaming it to
 //    IS_SUPPLIER_CLOSED_PO_STATE would need the same change in the import
 //    script, all three harnesses and the RDF ontology.
+//
+// 7. WAS_PAST_ROLE is declared but not yet created by any script: no
+//    role-change template exists yet. When one is added, it deletes the
+//    IS_ACTIVE_ROLE edge, creates WAS_PAST_ROLE with the period and the
+//    reason, and creates the new IS_ACTIVE_ROLE, in one transaction.
+//    The "ar.EndDate IS NULL" checks in the import script templates,
+//    agent/aura.py and api/main.py are now redundant (always true) and
+//    can be removed.
 // -----------------------------------------------------------------------
 
 ALTER CURRENT GRAPH TYPE SET {};
@@ -307,7 +318,8 @@ ALTER CURRENT GRAPH TYPE SET {
 
 // Roles / Employees
   (:RoleS)-[:HAS_ROLE_TITLE => {}]->(:RolE),
-  (:RolE)-[:IS_ACTIVE_ROLE => {StartDate :: ZONED DATETIME NOT NULL, EndDate :: TIMESTAMP WITH TIME ZONE}]->(:Employee),
+  (:RolE)-[:IS_ACTIVE_ROLE => {StartDate :: ZONED DATETIME NOT NULL}]->(:Employee),
+  (:RolE)-[:WAS_PAST_ROLE => {StartDate :: ZONED DATETIME NOT NULL, EndDate :: ZONED DATETIME NOT NULL, Comment :: STRING NOT NULL}]->(:Employee),
   (:Employee)-[:HAS_PERSON => {}]->(:Person),
   (:Person)-[:HAS_HOME_ADDRESS => {}]->(:Address),
   (:Employee)-[:HAS_EMPLOYEE_NOTES => {}]->(:Notes),

@@ -1956,6 +1956,29 @@ ORDER BY TimesRejectedAndResubmitted DESC;
 MATCH path = (po:PurchaseOrder {PONumber:"PO-XXXXXXX"})-[*1..2]-(connected)
 RETURN path;
 
+// :param closedPOs => 10;
+// PO and RFQ decision trace -- every decision on the most recently closed purchase orders and on their RFQs: who decided what, when, through which channel (simulation, agent or ui), and why; one PO after another, oldest decision first.
+// An audit history of each closed PO's life: raised, approved or rejected at each level, resubmitted, the RFQ approved or rejected,
+// delivered and paid. It reads every relationship from the PO and from its RFQs to the Employee who acted. Change $closedPOs for more or fewer POs.
+MATCH (p:PurchaseOrder)<-[c:IS_CLOSED_PO_STATE]-(:ClosedPoS)
+WITH p, c.Date AS Closed
+ORDER BY Closed DESC
+LIMIT $closedPOs
+CALL (p) {
+  MATCH (p)-[d]->(e:Employee)
+  RETURN "PO" AS Object, p.PONumber AS ObjectNumber, type(d) AS Decision, d AS rel, e
+  UNION ALL
+  MATCH (p)<-[:IS_RFQ_FOR_PO]-(r:RFQ)-[d]->(e:Employee)
+  RETURN "RFQ" AS Object, r.RFQNumber AS ObjectNumber, type(d) AS Decision, d AS rel, e
+}
+RETURN p.PONumber AS PO, Closed, Object, ObjectNumber, Decision,
+       rel.Date AS Date,
+       rel.Source AS Source,
+       coalesce(rel.Comment, rel.Justification) AS Reason,
+       e.EmployeeID AS By,
+       [(e)-[:HAS_PERSON]->(pe:Person) | pe.FirstName + " " + pe.LastName][0] AS Name
+ORDER BY Closed DESC, PO, Date;
+
 // Product Recommendation for Customers Based on the Most-Ordered Products by Other Customers (if you ran the Recommendation Engine commands earlier )
 MATCH (c:Customer)<-[:HAS_ORDER_CUSTOMER]-(o:Order)-[:HAS_ORDER_PRODUCT]->(p:Product)
 <-[:HAS_ORDER_PRODUCT]-(o2:Order)-[:HAS_ORDER_PRODUCT]->(p2:Product)<-[:IS_PRODUCT_CATEGORY_OF]-(:ProductCategorY)-[:IS_PRODUCT_CATEGORY_OF]->(p)

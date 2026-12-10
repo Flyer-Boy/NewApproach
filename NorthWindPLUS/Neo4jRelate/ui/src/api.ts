@@ -60,6 +60,15 @@ export type Audit = {
                PriorityFor?: string[] }[];   // v2.3.4: the stuck orders a priority PO was raised for
 };
 
+export type TraceStep = {
+  Object: "PO" | "RFQ"; ObjectNumber: string; Decision: string; Date: string | null; Source: string | null;
+  Reason: string | null; By: string; Name: string | null;
+};
+export type Trace = {
+  closedPOs: number;
+  pos: { PONumber: string; Closed: string; Rejections: number; Sources: string[]; steps: TraceStep[] }[];
+};
+
 export type StuckOrder = {
   OrderID: string; Customer: string | null; OrderDate: string; PastRequiredDate: boolean; WaitingHours: number;
   MedianShipHours: number; StuckAfterHours: number; Value: number; LineCount: number; ShortLines: number;
@@ -148,6 +157,7 @@ export const api = {
   commitCancel: (previewId: string) =>
     call<{ cancelled: string[]; not_cancelled: { rejectedPO: string; reason: string }[] }>("POST", "/api/cancellations", { previewId }),
   audit: (hours: number) => call<Audit>("GET", `/api/audit?hours=${hours}`),
+  trace: (closedPOs: number) => call<Trace>("GET", `/api/trace?closedPOs=${closedPOs}`),
   stuckOrders: () => call<{ rows: StuckOrder[]; pace: Pace; windowDays: number; stuckFactor: number; maxOrders: number;
                             orderIdPrefix: string }>("GET", "/api/stuck-orders"),
   simulateUnblock: () => call<Unblock>("POST", "/api/stuck-orders/simulate"),
@@ -164,6 +174,6 @@ export const money = (n: number | null | undefined) =>
 /** After any write, every screen's data is stale (a new PO changes what's still needed on rejected POs, and vice
  *  versa): reload them all from the graph, and bring the result message into view. */
 export function refreshAfterWrite(qc: { invalidateQueries: (f: { queryKey: string[] }) => unknown }) {
-  for (const key of ["restock", "resubmissions", "audit", "status", "stuck"]) qc.invalidateQueries({ queryKey: [key] });
+  for (const key of ["restock", "resubmissions", "audit", "trace", "status", "stuck"]) qc.invalidateQueries({ queryKey: [key] });
   window.scrollTo({ top: 0, behavior: "smooth" });
 }

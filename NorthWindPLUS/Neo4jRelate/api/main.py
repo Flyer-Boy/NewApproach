@@ -341,6 +341,10 @@ def create_app(aura=None, templates=None, llm: Callable[[str, str], str] | None 
     def audit(hours: float = 24, nwplus_ui: str | None = Cookie(default=None)):
         return _answer(current(nwplus_ui).procurement.audit(hours))
 
+    @app.get("/api/trace")
+    def trace(closedPOs: int = 10, nwplus_ui: str | None = Cookie(default=None)):
+        return _answer(current(nwplus_ui).procurement.decision_trace(closedPOs))
+
     # ---------------- the built UI, if present ----------------
 
     dist = ROOT / "ui" / "dist"

@@ -7,6 +7,11 @@ from pathlib import Path
 import nbformat as nbf
 
 ROOT = Path(__file__).resolve().parent.parent
+
+# The one place the notebooks' GitHub address is set. The Colab notebook clones it unless a Colab secret named
+# REPO_URL says otherwise (for example a private staging repo, with a GITHUB_TOKEN secret), so the same notebook file
+# works for the public and the staging repo and never needs editing before a push.
+PUBLIC_REPO = "https://github.com/Flyer-Boy/NewApproach"
 md, code = nbf.v4.new_markdown_cell, nbf.v4.new_code_cell
 
 LOAD_GRAPH = """1. Load the graph: in the Aura Query console, run `model/NorthWind_PLUS_Graph_Data_Model_Import_v2.3.4.cypher`
@@ -114,6 +119,9 @@ The conversation carries over between cells, so follow-ups like *\"and for last 
 new query that worked, it offers to save it as a template: a text box appears under the cell — `y` to keep it."""),
     code('ask("Which suppliers get their quotes rejected most often?")'),
     code('ask("How many POs are waiting for approval?")'),
+    md("""Every decision on a PO is a relationship to the person who made it, with when, through which channel and why.
+The trace of a closed PO is one read of the graph: no audit table, no log to join."""),
+    code('ask("Show the decision trace of the 3 most recently closed POs: who decided what, when, through which channel and why.")'),
     md("""Ask the same thing in other words: if you saved the template above, the search should now find it — through
 the template itself and through the past question it answered."""),
     code('ask("What is the number and value of purchase orders still waiting to be vetted?")'),
@@ -316,19 +324,25 @@ isn't lost when the runtime resets.
    ID rather than `neo4j`.
 
 Then run the cells from the top (*Runtime → Run all* works too).""")),
-        md("""## 1. Get the project
+        md(f"""## 1. Get the project
 
-By default this clones the [NewApproach](https://github.com/Flyer-Boy/NewApproach) repository from GitHub (about
-14 MB) and uses its `NorthWindPLUS/Neo4jRelate` folder. To run your own copy instead, set `REPO_URL` to your fork,
-or set it to `""` and upload `relate-agent.zip` when the file picker appears.
+By default this clones the [NewApproach]({PUBLIC_REPO}) repository from GitHub (about 14 MB) and uses its
+`NorthWindPLUS/Neo4jRelate` folder.
+
+**Another repository or branch,** such as your fork or a private staging repo: add Colab Secrets (key icon) named
+`REPO_URL` (the repository's https address) and, optionally, `REPO_BRANCH`, instead of editing this cell. For a
+**private** repository, also add `GITHUB_TOKEN`: a GitHub fine-grained token with read-only *Contents* access to that
+repository only. The token is sent with each git command and is never written into the clone or printed. If the
+address changes, the old clone is replaced. To upload `relate-agent.zip` instead, set `REPO_URL` below to `""`.
 
 **Getting a newer version** after you push changes: rerun this cell (it pulls the latest from GitHub), then
 *Runtime → Restart session* and *Run all*. The restart matters: Python keeps the old modules loaded until then. A
 restart keeps the downloaded files, so the next run updates them rather than cloning again."""),
-        code("""import os, sys, subprocess, zipfile, json, logging, shutil
+        code('''import os, sys, subprocess, zipfile, json, logging, shutil, base64
 from pathlib import Path
 
-REPO_URL = "https://github.com/Flyer-Boy/NewApproach.git"   # set to "" to upload relate-agent.zip instead
+REPO_URL = "''' + PUBLIC_REPO + '''.git"   # or a Colab secret REPO_URL; "" to upload relate-agent.zip instead
+REPO_BRANCH = ""                                  # or a Colab secret REPO_BRANCH; "" = the repository's default branch
 
 try:
     import google.colab  # noqa: F401
@@ -337,6 +351,42 @@ except ImportError:
     IN_COLAB = False
 
 WORK = Path("/content") if IN_COLAB else Path.cwd()
+
+def colab_secret(name):
+    if not IN_COLAB:
+        return os.environ.get(name) or None
+    from google.colab import userdata
+    try:
+        return (userdata.get(name) or "").strip() or None
+    except Exception:          # not defined, or Notebook access is off
+        return None
+
+if REPO_URL:
+    REPO_URL = colab_secret("REPO_URL") or REPO_URL
+    REPO_BRANCH = colab_secret("REPO_BRANCH") or REPO_BRANCH
+TOKEN = colab_secret("GITHUB_TOKEN")
+# The token goes in a header for github.com only, on each command: not in the URL, so it isn't saved in .git/config,
+# and git() below never prints the command it runs.
+GIT_AUTH = (["-c", "http.https://github.com/.extraheader=Authorization: Basic "
+             + base64.b64encode(f"x-access-token:{TOKEN}".encode()).decode()] if TOKEN else [])
+
+# Never wait for a password prompt (a cell can't answer one): fail at once with git's reason instead.
+GIT_ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", "GIT_ASKPASS": "true"}
+
+def git(*args, check=True, timeout=300):
+    try:
+        r = subprocess.run(["git", *GIT_AUTH, *args], capture_output=True, text=True, env=GIT_ENV,
+                           stdin=subprocess.DEVNULL, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"git {args[0]} took more than {timeout} s. Check REPO_URL and the network, then rerun.") from None
+    if check and r.returncode:
+        raise RuntimeError("git " + args[0] + " failed: " + (r.stderr or r.stdout).strip()[-400:]
+                           + ("" if TOKEN else "\\nA private repository needs a GITHUB_TOKEN Colab secret."))
+    return r.stdout.strip()
+
+def same_repo(a, b):
+    norm = lambda u: u.lower().rstrip("/").removesuffix(".git")
+    return norm(a) == norm(b)
 
 def find_project(base: Path):
     for p in [base, *base.glob("*"), *base.glob("*/*")]:
@@ -347,14 +397,24 @@ def find_project(base: Path):
 PROJECT = find_project(WORK)
 REPO_DIR = WORK / "repo"
 if PROJECT is None and REPO_URL:
+    print("Repository to use:", REPO_URL, "| branch:", REPO_BRANCH or "default",
+          "| GitHub token:", "yes" if TOKEN else "no")
     if (REPO_DIR / ".git").exists():
-        # Already cloned earlier in this runtime (a session restart keeps the files): bring it up to date.
-        r = subprocess.run(["git", "-C", str(REPO_DIR), "pull", "--ff-only"], capture_output=True, text=True)
-        print((r.stdout or r.stderr).strip()[-500:])
-        if r.returncode:
-            raise RuntimeError(f"Couldn't update {REPO_DIR}. Delete it (!rm -rf {REPO_DIR}) and rerun this cell.")
+        origin = git("-C", str(REPO_DIR), "remote", "get-url", "origin", check=False)
+        branch = git("-C", str(REPO_DIR), "rev-parse", "--abbrev-ref", "HEAD", check=False)
+        if not same_repo(origin, REPO_URL) or (REPO_BRANCH and branch != REPO_BRANCH):
+            if not IN_COLAB:
+                raise RuntimeError(f"{REPO_DIR} holds {origin} ({branch}), not {REPO_URL}. Move it away and rerun this cell.")
+            print(f"Replacing the earlier clone of {origin} ({branch}).")
+            shutil.rmtree(REPO_DIR)
+    if (REPO_DIR / ".git").exists():
+        # Cloned earlier in this runtime (a session restart keeps the files): bring it up to date.
+        print(git("-C", str(REPO_DIR), "pull", "--ff-only")[-500:] or "Up to date.")
     else:
-        subprocess.run(["git", "clone", "--depth", "1", REPO_URL, str(REPO_DIR)], check=True)
+        print("Cloning ...")
+        git("clone", "--depth", "1", *(["--branch", REPO_BRANCH] if REPO_BRANCH else []), REPO_URL, str(REPO_DIR))
+    print("Repository:", REPO_URL, "| branch:", git("-C", str(REPO_DIR), "rev-parse", "--abbrev-ref", "HEAD"),
+          "| commit:", git("-C", str(REPO_DIR), "log", "-1", "--format=%h %s"))
     PROJECT = find_project(REPO_DIR)
 if PROJECT is None and IN_COLAB:
     from google.colab import files
@@ -367,7 +427,7 @@ if PROJECT is None and IN_COLAB:
     PROJECT = find_project(WORK)
 assert PROJECT, "Project not found: set REPO_URL or upload relate-agent.zip"
 os.chdir(PROJECT)
-print("Project folder:", PROJECT)"""),
+print("Project folder:", PROJECT)'''),
         md("""## 2. Install packages
 
 Takes a minute the first time in a new Colab session. Set `EMBEDDINGS = "voyage-4-nano"` to also install
@@ -529,6 +589,8 @@ for filename, cells in (("NorthWind_PLUS_Agent.ipynb", local_notebook()),
                         ("NorthWind_PLUS_Agent_Colab.ipynb", colab_notebook())):
     nb = nbf.v4.new_notebook()
     nb.cells = cells
+    for i, cell in enumerate(cells):   # stable ids, so regenerating changes only cells whose content changed
+        cell.id = f"cell-{i:03d}"
     nb.metadata["kernelspec"] = {"display_name": "Python 3", "language": "python", "name": "python3"}
     if "Colab" in filename:
         nb.metadata["colab"] = {"provenance": []}

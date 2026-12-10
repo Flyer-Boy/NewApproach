@@ -11,6 +11,9 @@
 # v2.3.4: Priority Purchase Orders: :PriorityPoS (a PO raised to free stuck
 # Customer Orders, waiting for Level 3) with :hasPriorityPoState /
 # :isPriorityPoState, and :priorityFor from the PO to each Order it was raised for.
+# v2.3.4 correction: :isActiveRole carries only startDate (the role held now);
+# a role that ends becomes :wasPastRole (startDate, endDate, comment -- all
+# required). Declared, not yet created by any script.
 #
 # v2.3.3: audit trail for agents and people acting next to the simulation:
 # :CancelledPoS (a rejected PO the Procurement Assistant decided not to
@@ -255,7 +258,8 @@
 :date a owl:DatatypeProperty ; rdfs:range xsd:dateTime ;
     rdfs:comment "Corresponds to the {Date} property on most state-transition and approval/rejection relationships. Requires reification or an n-ary relation pattern to express faithfully. Also used (v2.3.2) as a plain node property on PolicyChange." .
 :startDate a owl:DatatypeProperty ; rdfs:range xsd:dateTime .
-:endDate a owl:DatatypeProperty ; rdfs:range xsd:dateTime .
+:endDate a owl:DatatypeProperty ; rdfs:range xsd:dateTime ;
+    rdfs:comment "Edge property on WAS_PAST_ROLE: when the Employee stopped holding the role. IS_ACTIVE_ROLE has no endDate." .
 :comment a owl:DatatypeProperty ; rdfs:range xsd:string .
 :fulfillDate a owl:DatatypeProperty ; rdfs:range xsd:dateTime .
 :quantity a owl:DatatypeProperty ; rdfs:range xsd:integer .
@@ -294,7 +298,10 @@
 :hasCustomerContact a owl:ObjectProperty ; rdfs:domain :Customer ; rdfs:range :Contact .
 
 :hasRoleTitle a owl:ObjectProperty ; rdfs:domain :RoleS ; rdfs:range :RolE .
-:isActiveRole a owl:ObjectProperty ; rdfs:domain :RolE ; rdfs:range :Employee .
+:isActiveRole a owl:ObjectProperty ; rdfs:domain :RolE ; rdfs:range :Employee ;
+    rdfs:comment "The Employee holds this job title now, with startDate. When the role ends, the edge is replaced by :wasPastRole." .
+:wasPastRole a owl:ObjectProperty ; rdfs:domain :RolE ; rdfs:range :Employee ;
+    rdfs:comment "v2.3.4: the Employee held this job title in the past, with startDate, endDate and a comment saying why it ended (all required). Declared; no role-change template creates it yet." .
 :hasPerson a owl:ObjectProperty ; rdfs:domain :Employee ; rdfs:range :Person .
 :hasHomeAddress a owl:ObjectProperty ; rdfs:domain :Person ; rdfs:range :Address .
 :hasEmployeeNotes a owl:ObjectProperty ; rdfs:domain :Employee ; rdfs:range :Notes .

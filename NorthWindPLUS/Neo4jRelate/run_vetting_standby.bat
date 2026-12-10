@@ -2,8 +2,8 @@
 :: STANDBY PO Vetting loop for the demo: opens ONE window, paused until you press ENTER, running PO Vetting with
 :: --no-resubmit (as run_loops_agents.bat does). Use it to switch a running run_loops_full.bat to agents mode without
 :: restarting the other loops: stop and close the full-mode PO Creation and PO Vetting windows, then press ENTER here.
-:: Keep this file in the project folder (next to .env and model\).
- 
+:: See DEMO.md. Keep this file in the project folder (next to .env and model\).
+cd /d "%~dp0"
 
 :: Credentials come from .env (NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD, NEO4J_DATABASE), so this file holds no secrets.
 :: Lines starting with # are skipped. Write .env lines as NAME=value, with no spaces around "=" and no quotes.
