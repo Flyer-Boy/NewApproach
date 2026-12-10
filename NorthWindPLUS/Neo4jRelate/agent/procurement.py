@@ -30,6 +30,7 @@ DECISIONS_TITLE = "Procurement Assistant decisions"
 STUCK_TITLE = "Stuck customer orders"
 PACE_TITLE = "Fulfillment pace"
 CREATE_STUCK_TITLE = "Create a Purchase Order for stuck customer orders"
+TRACE_TITLE = "PO and RFQ decision trace"
 PRIORITY = "PRIORITY:"
 # v2.3.4: a priority PO waits in PriorityPoS and Level 3 approves it directly, whatever its cost.
 PRIORITY_LEVEL = "L3 directly (priority PO, any cost)"
@@ -153,6 +154,7 @@ class Procurement:
         self.t_stuck = kb.template_by_title(STUCK_TITLE)
         self.t_pace = kb.template_by_title(PACE_TITLE)
         self.t_create_stuck = kb.template_by_title(CREATE_STUCK_TITLE)
+        self.t_trace = kb.template_by_title(TRACE_TITLE)
         self.unblock: dict[str, dict] = {}       # supplierId -> proposal from the last simulation
         self.unblock_orders: list[str] = []
         self.restock: dict[str, dict] = {}        # supplierId -> {"supplier", "lines": {productId: line}}
@@ -382,6 +384,25 @@ class Procurement:
         if "error" in act or "error" in dec:
             return {"error": act.get("error") or dec.get("error")}
         return {"activity": act.get("rows") or [], "decisions": dec.get("rows") or [], "hours": hours}
+
+    def decision_trace(self, closed_pos: int = 10) -> dict:
+        """Every decision on the most recently closed POs and on their RFQs, one PO after another, oldest decision first
+        ("PO and RFQ decision trace" template). Reads only."""
+        if (refusal := self.check_access()):
+            return refusal
+        closed_pos = max(1, min(int(closed_pos), 100))
+        res = self.s.aura.read(self.t_trace["cypher"], {"closedPOs": closed_pos})
+        if "error" in res:
+            return {"error": res["error"]}
+        pos: list[dict] = []
+        for r in res.get("rows") or []:         # rows come grouped by PO, most recently closed first
+            if not pos or pos[-1]["PONumber"] != r["PO"]:
+                pos.append({"PONumber": r["PO"], "Closed": r["Closed"], "steps": []})
+            pos[-1]["steps"].append({k: r[k] for k in ("Object", "ObjectNumber", "Decision", "Date", "Source", "Reason", "By", "Name")})
+        for po in pos:
+            po["Rejections"] = sum(s["Decision"].endswith("_REJECTION") for s in po["steps"])
+            po["Sources"] = sorted({s["Source"] for s in po["steps"] if s["Source"]})
+        return {"closedPOs": closed_pos, "pos": pos}
 
     # ---------------- stuck customer orders (see DESIGN_stuck_orders.md) ----------------
 

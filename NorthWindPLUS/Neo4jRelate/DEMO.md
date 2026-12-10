@@ -25,7 +25,7 @@ The durations below are estimates: time them in a rehearsal and write your own n
 
 ### The day before: load and warm up (full mode)
 
-1. Load the model as in the README's Quick start (step 0): the import script's lines 109–1186, then the GRAPH TYPE.
+1. Load the model as in the README's Quick start (step 0): the import script's lines 121–1200, then the GRAPH TYPE.
 2. Set `SIMULATION_MODE=full` in `.env` and start `run_loops_full.bat`.
 3. Leave it running for several hours. Run the readiness check now and then: *Imported orders still open* should
    reach 0, and *History for the simulation* should turn GREEN (6 hours of history, 30 own orders shipped).
@@ -40,6 +40,17 @@ The durations below are estimates: time them in a rehearsal and write your own n
    - too many: let it run, or raise its `--rate`.
 7. Don't switch too early: with no PO Creation loop, stock runs down as customer orders keep arriving, and the
    number of stuck orders grows. One stuck order is enough; a dozen makes the screen hard to read.
+
+**Or switch on stage, without restarting the other loops.** To show the live questions and the what-if with all six
+loops running, then hand PO creation to a person:
+
+- Before the demo: start `run_loops_full.bat` with `SIMULATION_MODE=agents` already set in `.env` and in the notebook
+  (live questions and what-ifs work in either mode, and the agent refuses to create POs while the loop still runs).
+  Also start `run_vetting_standby.bat` and leave its window waiting, without pressing ENTER.
+- After the what-if: Ctrl+C in the PO Creation and PO Vetting windows, and close both. Press ENTER in the standby
+  window: PO Vetting runs again, with `--no-resubmit`. You're now in the state `run_loops_agents.bat` gives.
+- Wait about 3 minutes before creating POs through the agent or the UI. A create in that window is refused ("the PO
+  Creation loop still seems to be running"), which shows the governance live.
 
 ### 15 minutes before
 

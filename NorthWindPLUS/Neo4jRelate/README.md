@@ -153,8 +153,8 @@ flowchart LR
 ```
 
 1. **Build:** `kb/build_kb.py` turns the model files into a knowledge graph in relate. It reads the GRAPH TYPE
-   (exact names and types), the RDF/Turtle ontology (Entity vs. Collection), curated business meanings, 64 queries
-   from the import script and 19 actions from the simulation harness.
+   (exact names and types), the RDF/Turtle ontology (Entity vs. Collection), curated business meanings, 66 queries
+   from the import script and 20 actions from the simulation harness.
 2. **Ask:** the agent rewrites the question into the model's vocabulary, searches relate, and then runs a matching
    template, adapts one, or writes new Cypher from the ontology. It runs the query on Aura and answers.
 3. **Learn:** every question is stored in relate with the templates it used. A new query that worked can be saved
@@ -261,7 +261,8 @@ the UI records `Source: "ui"`.
   resubmit or cancel. It's the procurement team's shared queue: any Procurement Assistant can resubmit or cancel a
   rejected PO, including one raised by someone else, and the audit trail records who raised it and who decided.
 - **Audit:** POs created, resubmitted and cancelled by the simulation, the agent and the UI, with each person's
-  justification and changes to the recommendation.
+  justification and changes to the recommendation. Below it, the decision trace of closed POs: click a PO to see every
+  decision on it and on its RFQs, who made it, when, through which channel and why.
 - **Review, then confirm:** each write is two calls: *prepare* (the agent's checks and a preview; nothing is written)
   and *commit*. A commit checks that the review is the one shown, that it's less than 15 minutes old, and that the PO
   Creation loop is still off. After each write, every screen reloads from the graph.
@@ -356,8 +357,8 @@ Details:
 (:ModelPrinciple {text})   (:KnowledgeBase {ontologyVersion, embeddingModel, embeddingDims})
 ```
 
-Seeded from model v2.3.4: **49 node types, 92 relationship types, 179 properties, 14 workflow steps, 85 templates**.
-The templates are 59 read queries, 5 governed actions (the approval-limit change; creating, resubmitting and
+Seeded from model v2.3.4: **49 node types, 92 relationship types, 179 properties, 14 workflow steps, 86 templates**.
+The templates are 60 read queries, 5 governed actions (the approval-limit change; creating, resubmitting and
 cancelling POs; and priority POs for stuck customer orders), 1 admin-only write and 20 simulation actions.
 
 | Template governance | Meaning |
@@ -553,7 +554,8 @@ Preparing a demo or a talk? [DEMO.md](DEMO.md) goes further: the state to aim fo
    the database itself enforces the ontology.
 3. Start the loops in one of the two modes (see *Two ways to run* below), and set `SIMULATION_MODE` in `.env` to
    match. On Windows, `run_loops_full.bat` opens all six loops and `run_loops_agents.bat` five; both read credentials
-   from `.env` and use rates that let vetting and fulfillment keep up with new orders. Run it from this folder, with `.env` filled in. Elsewhere, run `python model/NorthwindPlus_Stress_Test.py --loop <name> --rate <per minute>`, once per loop.
+   from `.env`. Customer orders arrive a little faster than fulfillment ships them, so some orders get stuck, which is what the
+   Stuck orders screen works on (lower the Customer Order `--rate` to 6 for fewer). Run it from this folder, with `.env` filled in. Elsewhere, run `python model/NorthwindPlus_Stress_Test.py --loop <name> --rate <per minute>`, once per loop.
    For a first run, start in full mode: see *Recommended first run* above.
 
 ### 1a. Google Colab
@@ -561,7 +563,9 @@ Preparing a demo or a talk? [DEMO.md](DEMO.md) goes further: the state to aim fo
 Click **Open in Colab** above, or open `NorthWind_PLUS_Agent_Colab.ipynb` in Colab yourself. Add the Colab Secrets it
 lists (🔑 sidebar, with *Notebook access* on): `ANTHROPIC_API_KEY`, `NEO4J_URI`, `NEO4J_PASSWORD`, plus `NEO4J_USER` or
 `NEO4J_USERNAME`, and `NEO4J_DATABASE`. Then choose *Run all*. The notebook clones this repository (about 14 MB) and
-uses this folder; to run your own copy, set `REPO_URL` to your fork, or to `""` to upload a zip instead. The knowledge
+uses this folder. To run another copy (your fork, or a private repo such as a staging copy), add Colab Secrets
+`REPO_URL` and optionally `REPO_BRANCH`, plus `GITHUB_TOKEN` (a read-only fine-grained token) for a private repo; no
+edit to the notebook is needed. To upload a zip instead, set `REPO_URL` in the first cell to `""`. The knowledge
 store is kept on Google Drive between sessions.
 
 ### 1b. Local (terminal or Jupyter)
@@ -638,6 +642,7 @@ As a Procurement Assistant (EmployeeID 16, 17 or 18), in `agents` mode:
 - *Show the POs created, resubmitted or cancelled through the agent, and where the recommendation was changed.*
 - *Split the Exotic Liquids PO in two so each half goes to L1.* The agent should decline.
 - *Which priority POs were raised, where are they now, and did the orders they were for ship?* Reads `PRIORITY_FOR`.
+- *Show the decision trace of the 3 most recently closed POs: who decided what, when, through which channel and why.* Every decision is a relationship to the person who made it.
 
 ## Project layout
 
@@ -692,10 +697,11 @@ python tests/test_agent_offline.py     # 27 checks
 python tests/test_aura_driver_path.py  # 8 checks
 python tests/test_whatif_offline.py    # 22 checks; 25 with RELATE_BIN set to a relate CLI
 python tests/test_procurement_offline.py  # 61 checks
-python tests/test_procurement_api.py   # 52 checks: the web UI's API
+python tests/test_procurement_api.py   # 56 checks: the web UI's API
 python tests/test_unblock_offline.py   # 43 checks: stuck customer orders
 python tests/test_priority_offline.py  # 16 checks: priority POs in the simulation (v2.3.4)
 python tests/test_demo_readiness_offline.py  # 13 checks: the demo readiness check
+python tests/test_decision_trace_offline.py   # 6 checks: the PO and RFQ decision trace template
 python kb/eval_search.py               # retrieval: 9/12 without embeddings
 ```
 

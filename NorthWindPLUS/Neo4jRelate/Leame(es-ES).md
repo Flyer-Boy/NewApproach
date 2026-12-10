@@ -117,7 +117,7 @@ flowchart LR
     M[Ficheros del modelo<br/>GRAPH TYPE · ontología RDF<br/>script de importación · harness] -->|build_kb.py| R
 ```
 
-1. **Construir:** `kb/build_kb.py` convierte los ficheros del modelo en un grafo de conocimiento en relate. Lee el GRAPH TYPE (nombres y tipos exactos), la ontología RDF/Turtle (Entity frente a Collection), significados de negocio seleccionados, 64 consultas del script de importación y 19 acciones del harness de simulación.
+1. **Construir:** `kb/build_kb.py` convierte los ficheros del modelo en un grafo de conocimiento en relate. Lee el GRAPH TYPE (nombres y tipos exactos), la ontología RDF/Turtle (Entity frente a Collection), significados de negocio seleccionados, 66 consultas del script de importación y 20 acciones del harness de simulación.
 2. **Preguntar:** el agente reescribe la pregunta en el vocabulario del modelo, busca en relate y después ejecuta una plantilla que encaje, adapta una o escribe Cypher nuevo a partir de la ontología. Ejecuta la consulta en Aura y responde.
 3. **Aprender:** cada pregunta se guarda en relate con las plantillas que usó. Una consulta nueva que funcionó puede guardarse como plantilla cuando el usuario la aprueba.
 
@@ -186,7 +186,7 @@ Los mismos trabajos de PO, de una tercera forma: una pequeña aplicación React 
 
 - **Reposición (Restock):** una tarjeta por proveedor con la recomendación del grafo, cantidades editables, el coste estimado y el nivel de aprobación que va a necesitar la PO (recalculado por la API mientras escribes), y una justificación obligatoria. Las tarjetas empiezan fuera del lote: usa *Include* en las POs que quieras crear ahora; el botón *Review* queda fijo en la parte inferior de la ventana.
 - **POs rechazadas:** quién creó cada una, quién la rechazó, en qué nivel y por qué, y lo que todavía hace falta ahora; reenviar o cancelar. Es la cola compartida del equipo de compras: cualquier Asistente de Compras puede reenviar o cancelar una PO rechazada, incluso una creada por otra persona, y el rastro de auditoría registra quién la creó y quién decidió.
-- **Auditoría:** POs creadas, reenviadas y canceladas por la simulación, el agente y la interfaz, con la justificación de cada persona y los cambios respecto a la recomendación.
+- **Auditoría:** POs creadas, reenviadas y canceladas por la simulación, el agente y la interfaz, con la justificación de cada persona y los cambios respecto a la recomendación. Debajo, la traza de decisiones de las POs cerradas: haz clic en una PO para ver cada decisión sobre ella y sobre sus RFQs, quién decidió, cuándo, por qué canal y por qué.
 - **Revisar y después confirmar:** cada escritura son dos llamadas: *prepare* (las comprobaciones del agente y una vista previa; no se escribe nada) y *commit*. El commit comprueba que la revisión es la que se mostró, que tiene menos de 15 minutos y que el bucle de PO Creation sigue apagado. Después de cada escritura, todas las pantallas se recargan desde el grafo.
 
 No hay chat. Dos tipos de ayuda trabajan entre bastidores, ambos solo como sugerencia:
@@ -237,7 +237,7 @@ Aura sigue siendo el sistema de registro; Relate es donde el negocio avanza en e
 (:ModelPrinciple {text})   (:KnowledgeBase {ontologyVersion, embeddingModel, embeddingDims})
 ```
 
-Inicializado a partir del modelo v2.3.4: **49 tipos de nodo, 92 tipos de relación, 179 propiedades, 14 etapas del flujo de trabajo, 85 plantillas**. Las plantillas son 59 consultas de lectura, 5 acciones gobernadas (el cambio de límites de aprobación; la creación, el reenvío y la cancelación de POs; y POs prioritarias para pedidos de clientes atascados), 1 escritura solo para administradores y 20 acciones de la simulación.
+Inicializado a partir del modelo v2.3.4: **49 tipos de nodo, 92 tipos de relación, 179 propiedades, 14 etapas del flujo de trabajo, 86 plantillas**. Las plantillas son 60 consultas de lectura, 5 acciones gobernadas (el cambio de límites de aprobación; la creación, el reenvío y la cancelación de POs; y POs prioritarias para pedidos de clientes atascados), 1 escritura solo para administradores y 20 acciones de la simulación.
 
 | Gobernanza de la plantilla | Significado |
 |---|---|
@@ -369,11 +369,11 @@ Un calentamiento más largo ayuda a la pantalla de pedidos atascados: avisa de q
 1. `model/NorthWind_PLUS_Graph_Data_Model_Import_v2.3.4.cypher`, **líneas 121–1200**. Esto vacía la base de datos y construye NorthWind PLUS v2.3.4. Opcional: el Motor de Recomendación, líneas 1300–1363. Para conservar una base de datos v2.3.3 existente, detén los bucles y ejecuta `model/NorthWind_PLUS_v2.3.4_Upgrade_from_v2.3.3.cypher`, que enumera sus pasos (desde una versión anterior, ejecuta antes las actualizaciones previas, en orden).
    La importación reconstruye la clásica base de datos Northwind como una aplicación graph-native y la amplía a un ciclo de negocio completo de 360 grados: pedidos de clientes, detección de stock bajo, órdenes de compra con tres niveles de aprobación, RFQs de proveedores, recepción en almacén, cierre financiero y preparación de pedidos. A partir de ahí, todo funciona de forma nativa en el grafo: sin ingesta de datos, sin ETL ni pipelines de datos.
 2. `model/NorthwindPlusGraphType_v2.3.4.cypher` (el esquema GRAPH TYPE). Añade una capa de gobernanza al modelo: la propia base de datos impone la ontología.
-3. Arranca los bucles en uno de los dos modos (ver *Dos formas de ejecutarlo* más arriba) y fija `SIMULATION_MODE` en `.env` en consonancia. En Windows, `run_loops_full.bat` abre los seis bucles y `run_loops_agents.bat`, cinco; ambos leen las credenciales de `.env` y usan ritmos que permiten que la aprobación y la preparación de pedidos sigan el paso de los pedidos nuevos. Ejecútalo desde esta carpeta, con el `.env` rellenado. En otros sistemas, ejecuta `python model/NorthwindPlus_Stress_Test.py --loop <name> --rate <per minute>`, una vez por bucle. En la primera ejecución, empieza en modo full: ver *Primera ejecución recomendada* más arriba.
+3. Arranca los bucles en uno de los dos modos (ver *Dos formas de ejecutarlo* más arriba) y fija `SIMULATION_MODE` en `.env` en consonancia. En Windows, `run_loops_full.bat` abre los seis bucles y `run_loops_agents.bat`, cinco; ambos leen las credenciales de `.env`. Los pedidos de clientes llegan algo más rápido de lo que la preparación los envía, así que algunos pedidos se atascan, que es lo que resuelve la pantalla Stuck orders (baja el `--rate` de Customer Order a 6 para tener menos). Ejecútalo desde esta carpeta, con el `.env` rellenado. En otros sistemas, ejecuta `python model/NorthwindPlus_Stress_Test.py --loop <name> --rate <per minute>`, una vez por bucle. En la primera ejecución, empieza en modo full: ver *Primera ejecución recomendada* más arriba.
 
 ### 1a. Google Colab
 
-Haz clic en **Open in Colab** más arriba, o abre tú mismo `NorthWind_PLUS_Agent_Colab.ipynb` en Colab. Añade los Colab Secrets que enumera (barra lateral 🔑, con *Notebook access* activado): `ANTHROPIC_API_KEY`, `NEO4J_URI`, `NEO4J_PASSWORD`, más `NEO4J_USER` o `NEO4J_USERNAME`, y `NEO4J_DATABASE`. Después elige *Run all*. El notebook clona este repositorio (unos 14 MB) y usa esta carpeta; para ejecutar tu propia copia, fija `REPO_URL` a tu fork, o a `""` para subir un zip en su lugar. El almacén de conocimiento se guarda en Google Drive entre sesiones.
+Haz clic en **Open in Colab** más arriba, o abre tú mismo `NorthWind_PLUS_Agent_Colab.ipynb` en Colab. Añade los Colab Secrets que enumera (barra lateral 🔑, con *Notebook access* activado): `ANTHROPIC_API_KEY`, `NEO4J_URI`, `NEO4J_PASSWORD`, más `NEO4J_USER` o `NEO4J_USERNAME`, y `NEO4J_DATABASE`. Después elige *Run all*. El notebook clona este repositorio (unos 14 MB) y usa esta carpeta; para ejecutar otra copia (tu fork, o un repositorio privado como una copia de staging), añade los Colab Secrets `REPO_URL` y, si quieres, `REPO_BRANCH`, más `GITHUB_TOKEN` (un token fine-grained de solo lectura) para un repositorio privado; no hace falta editar el notebook. Para subir un zip, fija `REPO_URL` a `""` en la primera celda. El almacén de conocimiento se guarda en Google Drive entre sesiones.
 
 ### 1b. En local (terminal o Jupyter)
 
@@ -441,6 +441,7 @@ Como Asistente de Compras (EmployeeID 16, 17 o 18), en modo `agents`:
 - *Show the POs created, resubmitted or cancelled through the agent, and where the recommendation was changed.*
 - *Split the Exotic Liquids PO in two so each half goes to L1.* El agente debería negarse.
 - *Which priority POs were raised, where are they now, and did the orders they were for ship?* Lee `PRIORITY_FOR`.
+- *Show the decision trace of the 3 most recently closed POs: who decided what, when, through which channel and why.* Cada decisión es una relación con la persona que la tomó.
 
 ## Estructura del proyecto
 
@@ -495,10 +496,11 @@ python tests/test_agent_offline.py     # 27 checks
 python tests/test_aura_driver_path.py  # 8 checks
 python tests/test_whatif_offline.py    # 22 checks; 25 with RELATE_BIN set to a relate CLI
 python tests/test_procurement_offline.py  # 61 checks
-python tests/test_procurement_api.py   # 52 checks: the web UI's API
+python tests/test_procurement_api.py   # 56 checks: the web UI's API
 python tests/test_unblock_offline.py   # 43 checks: stuck customer orders
 python tests/test_priority_offline.py  # 16 checks: priority POs in the simulation (v2.3.4)
 python tests/test_demo_readiness_offline.py  # 13 checks: the demo readiness check
+python tests/test_decision_trace_offline.py   # 6 checks: the PO and RFQ decision trace template
 python kb/eval_search.py               # retrieval: 9/12 without embeddings
 ```
 

@@ -4,8 +4,10 @@
 :: in .env (the default), so the agent doesn't offer the Procurement Assistant tools while the loops create POs.
 :: For the mode where a Procurement Assistant and the agent take over PO creation and resubmission, use run_loops_agents.bat.
 :: Keep this file in the project folder (next to .env and model\).
-:: --rate is executions per minute; these rates let vetting and fulfillment keep up with new customer orders.
- 
+:: --rate is executions per minute. Customer orders arrive a little faster than fulfillment ships them, so the open-order
+:: queue grows slowly and some orders get stuck: what the Stuck orders screen and priority POs are for. Lower the
+:: Customer Order rate to 6 (the earlier rate) if you want few stuck orders.
+cd /d "%~dp0"
 
 :: Credentials come from .env (NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD, NEO4J_DATABASE), so this file holds no secrets.
 :: Lines starting with # are skipped. Write .env lines as NAME=value, with no spaces around "=" and no quotes.

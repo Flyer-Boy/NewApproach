@@ -171,6 +171,28 @@ def main():
     check("the audit separates the front ends: the UI's PO and the simulation's",
           {(r["Source"], r["Action"]): r["POs"] for r in au1["activity"]} == {("simulation", "created"): 1, ("ui", "created"): 1})
 
+    # The decision trace of closed POs (Audit screen): PO-T1 closed last, with an RFQ rejected and then one approved
+    q(aura, """MATCH (e16:Employee {EmployeeID:"16"}), (e17:Employee {EmployeeID:"17"})
+               MERGE (closed:ClosedPoS {Name:"ClosedPoS"})
+               CREATE (t1:PurchaseOrder {PONumber:"PO-T1"}), (t2:PurchaseOrder {PONumber:"PO-T2"}),
+                      (closed)-[:IS_CLOSED_PO_STATE {Date:datetime() - duration({minutes: 1})}]->(t1),
+                      (closed)-[:IS_CLOSED_PO_STATE {Date:datetime() - duration({minutes: 5})}]->(t2),
+                      (t1)-[:PO_CREATED_BY {Date:datetime() - duration({minutes: 30}), Source:"ui", Justification:"Open order waiting."}]->(e16),
+                      (t2)-[:PO_CREATED_BY {Date:datetime() - duration({minutes: 29}), Source:"simulation"}]->(e17),
+                      (r1:RFQ {RFQNumber:"RFQ-T1a"})-[:IS_RFQ_FOR_PO]->(t1),
+                      (r2:RFQ {RFQNumber:"RFQ-T1b"})-[:IS_RFQ_FOR_PO]->(t1),
+                      (r1)-[:HAS_BUYER_RFQ_REJECTION {Date:datetime() - duration({minutes: 20}), Source:"simulation", Comment:"Too dear."}]->(e17),
+                      (r2)-[:HAS_BUYER_RFQ_APPROVAL {Date:datetime() - duration({minutes: 10}), Source:"simulation"}]->(e17)""")
+    tr = c.get("/api/trace?closedPOs=5").json()
+    check("the decision trace lists closed POs most recently closed first, each with its own steps, oldest first",
+          [p["PONumber"] for p in tr["pos"]] == ["PO-T1", "PO-T2"]
+          and [(s["Object"], s["Decision"]) for s in tr["pos"][0]["steps"]] ==
+              [("PO", "PO_CREATED_BY"), ("RFQ", "HAS_BUYER_RFQ_REJECTION"), ("RFQ", "HAS_BUYER_RFQ_APPROVAL")])
+    check("...with the rejections counted and the channels used",
+          tr["pos"][0]["Rejections"] == 1 and tr["pos"][0]["Sources"] == ["simulation", "ui"] and tr["pos"][1]["Rejections"] == 0)
+    check("each step names the person who decided, from the graph", tr["pos"][0]["steps"][0]["Name"] == "Albert Camus")
+    check("the number of closed POs asked for is capped at 100", c.get("/api/trace?closedPOs=5000").json()["closedPOs"] == 100)
+
     # Resubmit and cancel, as another assistant, on a fresh graph (Albert's 200 Chai above covers what PO-R1 needed)
     aura2 = ThreadedAura()
     app2 = create_app(aura=aura2, llm=llm, mode="agents")
