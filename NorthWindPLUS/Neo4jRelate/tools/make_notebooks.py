@@ -179,12 +179,15 @@ rejection ends a PO's path in the rehearsal.
     code('ask("What would happen to the approval queue if we raised L1 to 8000 and L2 to 20000? Run a what-if.")'),
     md("If the rehearsal looks right, apply it: the `PolicyChange` justification will cite the what-if's ID."),
     code('# ask("Apply those limits: L1 8000, L2 20000, L3 unchanged.")'),
-    code("""rows = session.kb._rows(\"\"\"MATCH (i:Interaction)-[:RAN]->(w:WhatIf)
-    RETURN w.id AS id, w.createdAt AS at, w.method AS method, w.queuePOs AS pos, w.currentLimits AS cur,
-           w.proposedLimits AS prop, w.appliedAs AS applied, i.question AS q ORDER BY at DESC LIMIT 10\"\"\")
-display(Markdown("**What-ifs run so far**\\n\\n| What-if | POs pulled | Current limits | Proposed | Pulled with | Applied as |\\n|---|---|---|---|---|---|\\n" +
-    "\\n".join(f"| {r['id']} | {r['pos']} | {' / '.join(f'{v:,.0f}' for v in r['cur'])} | {' / '.join(f'{v:,.0f}' for v in r['prop'])} | "
-               f"{r['method'].split(' ')[0]} | {r['applied'] or '-'} |" for r in rows) if rows else "_No what-if yet._"))"""),
+    md("""**What the agent remembers.** Each what-if is kept in the agent's knowledge store (relate), next to the question
+that ran it, and once applied it points to the `PolicyChange` it became: the evidence behind a policy change stays
+traceable. This lists the last ten."""),
+    code("""limits = lambda vals: " / ".join(f"{v:,.0f}" for v in vals or [])
+rows = session.kb.whatifs(limit=10)
+display(Markdown("**What-ifs run so far**\\n\\n| What-if | Question | POs pulled | Current limits | Proposed | Pulled with | Applied as |\\n"
+    "|---|---|---|---|---|---|---|\\n" +
+    "\\n".join(f"| {r['id']} | {(r['question'] or '')[:80].replace('|', '/')} | {r['pos']} | {limits(r['cur'])} | {limits(r['prop'])} | "
+               f"{(r['method'] or '').split(' ')[0]} | {r['applied'] or '-'} |" for r in rows) if rows else "_No what-if yet._"))"""),
 ]
 
 PROCUREMENT = [

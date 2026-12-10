@@ -244,6 +244,14 @@ class KnowledgeBase:
                            "s": json.dumps(brief), "iid": iid})
         return result["whatIfId"]
 
+    def whatifs(self, limit: int = 10) -> list[dict]:
+        """The most recent what-if rehearsals, newest first, each with the question that ran it and, once applied,
+        the PolicyChange it became (see record_whatif and mark_whatif_applied)."""
+        return self._rows("""MATCH (i:Interaction)-[:RAN]->(w:WhatIf)
+            RETURN w.id AS id, w.createdAt AS at, w.method AS method, w.queuePOs AS pos, w.currentLimits AS cur,
+                   w.proposedLimits AS prop, w.appliedAs AS applied, i.question AS question
+            ORDER BY at DESC LIMIT $n""", {"n": int(limit)})
+
     def mark_whatif_applied(self, whatif_id: str, policy_change_id: str):
         self.conn.execute("MATCH (w:WhatIf {id:$w}) SET w.appliedAs = $pc", {"w": whatif_id, "pc": policy_change_id})
 
