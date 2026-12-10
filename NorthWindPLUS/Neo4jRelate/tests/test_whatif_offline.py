@@ -138,6 +138,10 @@ def main():
     s.ask("Apply it.")
     pc = s.aura.read("MATCH (pc:PolicyChange) RETURN pc.PolicyChangeID AS id, pc.Justification AS j")["rows"]
     check("the PolicyChange justification cites the what-if", pc and wid in pc[0]["j"])
+    hist = s.kb.whatifs()
+    check("whatifs(): newest first, with its question, limits and the PolicyChange it became",
+          hist and hist[0]["id"] == wid and "raised L1 to 8000" in hist[0]["question"]
+          and hist[0]["prop"] == [8000.0, 20000.0, 500000.0] and hist[0]["applied"] == pc[0]["id"])
     applied = s.kb._rows("MATCH (w:WhatIf {id:$w}) RETURN w.appliedAs AS a", {"w": wid})
     check("the what-if records which PolicyChange applied it", applied and applied[0]["a"] == pc[0]["id"])
     s.close()
