@@ -536,7 +536,7 @@ CREATE  (ed)-[:HAS_ACTIVE_EMPLOYEE {StartDate:datetime()}]->(e8:Employee {Email:
 
 // We will create the Finance role and one employee to manage the finance and the payments.
 MATCH   (ed:EmployeeDirectorY {Name:"EmployeeDirectorY"}), (f:RolE {Title:"Finance"})
-CREATE  (ed)-[:HAS_ACTIVE_EMPLOYEE {StartDate:datetime()}]->(e9:Employee {Email:"Jane.Doe@northwind.com", EmployeeID: "20", Extension: "1244" })-[:HAS_PERSON]->(:Person {FirstName:"Jane", LastName: "Doe",  BirthDate:"1985-03-15 00:00:00.000", PersonalPhone:"96755574", PersonalEmail:"Jane@email.com"}), (e9)<-[:IS_ACTIVE_ROLE {StartDate:datetime()}]-(f);  
+CREATE  (ed)-[:HAS_ACTIVE_EMPLOYEE {StartDate:datetime()}]->(e9:Employee {Email:"Florence.Welch@northwind.com", EmployeeID: "20", Extension: "1244" })-[:HAS_PERSON]->(:Person {FirstName:"Florence", LastName: "Welch",  BirthDate:"1985-03-15 00:00:00.000", PersonalPhone:"96755574", PersonalEmail:"Florence.Welch@email.com"}), (e9)<-[:IS_ACTIVE_ROLE {StartDate:datetime()}]-(f);  
 
 // v2.3.2: We will create 1 Employee with the Procurement Policy Administrator role. This is the only role allowed to change the L1/L2/L3 approval bands
 // (see **Approval Policy Change** in the queries part of this script). The relate AI agent checks this role in the Graph before changing the bands on a user's behalf.
