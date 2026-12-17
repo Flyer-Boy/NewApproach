@@ -1,7 +1,12 @@
-relate-db==1.0.1
+relate-db==1.7.0
 neo4j
 rdflib
 anthropic
 python-dotenv
 # The HTTP client the anthropic SDK uses calls brotli with a keyword that older releases (e.g. Anaconda's 1.1.0) reject.
 brotli>=1.2.0
+# Graph views in the notebook (relate.viz). neo4j-viz needs traitlets 5.10+ (older ones fail with
+# "type 'Instance' is not subscriptable") and comm for its notebook-widget layer.
+neo4j-viz
+comm
+traitlets>=5.10

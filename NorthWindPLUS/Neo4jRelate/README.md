@@ -25,7 +25,7 @@ Neo4j Aura stays the system of record. The agent's knowledge (the ontology, a li
 history, everything it has learned) lives in **[Relate by Neo4j](https://relatedb.ai/)**, an embedded graph database
 that runs inside the agent's own Python process.
 
-> Proof of concept. Relate 1.0.1 · Neo4j Aura with GRAPH TYPE (Cypher 25) · Claude through the Anthropic SDK ·
+> Proof of concept. Relate 1.7.0 · Neo4j Aura with GRAPH TYPE (Cypher 25) · Claude through the Anthropic SDK ·
 > NorthWind PLUS model v2.3.4
 
 ---
@@ -372,6 +372,28 @@ Business meanings live in `kb/semantics.json`, written from the import script's 
 answers the Supplier's question 'Do I have any new POs?'"*). Editing that file is how you teach the agent more about
 the business.
 
+### See and query it
+
+- **In the notebook** (step "What the agent learned"): `show_graph("memory" | "workflow" | "ontology")` draws the
+  graph in the cell.
+- **In Neo4j's Relate playground** ([relatedb.ai/playground](https://relatedb.ai/playground/)): the notebook's next
+  cell exports a copy of the store as one Cypher script (`kb/kb_export.py`; also
+  `python kb/kb_export.py [store.rl] [out.cypher]`). Open the playground, click *Load sample data* to get past its
+  welcome screen, paste the script into the editor and run it (about 10 seconds): you then have the agent's memory,
+  ontology and templates in Neo4j's editor and graph view, private to that browser tab. The cell lists the steps and
+  eight queries to try, each with a Copy button. Embeddings are left out.
+- **In Neo4j Browser** (on your PC, with any Cypher): install the relate CLI (Windows PowerShell:
+  `irm https://relatedb.ai/install.ps1 | iex`), then serve a *copy* of the store, so the agent and the UI keep theirs:
+
+  ```
+  copy kb\northwind_kb.rl %TEMP%\kb_view.rl
+  relate serve --database %TEMP%\kb_view.rl --bolt 7687 --http 7474
+  ```
+
+  Open Neo4j Browser (Neo4j Desktop or browser.neo4j.io) in another tab and connect to `bolt://localhost:7687`.
+  Try "No authentication" first; relate's "Authentication and TLS" guide covers setting a credential. The copy is a
+  snapshot: copy it again to see newer questions.
+
 ## How the agent answers
 
 ```
@@ -693,15 +715,17 @@ tools/demo_readiness.py            checks the graph is ready for a demo (read-on
 ## Testing
 
 ```
-python tests/test_agent_offline.py     # 27 checks
+python tests/test_agent_offline.py     # 36 checks
 python tests/test_aura_driver_path.py  # 8 checks
-python tests/test_whatif_offline.py    # 22 checks; 25 with RELATE_BIN set to a relate CLI
+python tests/test_whatif_offline.py    # 23 checks; 26 with RELATE_BIN set to a relate CLI
 python tests/test_procurement_offline.py  # 61 checks
 python tests/test_procurement_api.py   # 56 checks: the web UI's API
 python tests/test_unblock_offline.py   # 43 checks: stuck customer orders
-python tests/test_priority_offline.py  # 16 checks: priority POs in the simulation (v2.3.4)
+python tests/test_priority_offline.py  # 17 checks: priority POs in the simulation (v2.3.4)
 python tests/test_demo_readiness_offline.py  # 13 checks: the demo readiness check
 python tests/test_decision_trace_offline.py   # 6 checks: the PO and RFQ decision trace template
+python tests/test_kb_export_offline.py       # 11 checks: the knowledge-store export for the playground
+python tests/test_pull_cli_guard_offline.py  # 7 checks: relate pull only with a CLI matching relate-db
 python kb/eval_search.py               # retrieval: 9/12 without embeddings
 ```
 
@@ -727,8 +751,13 @@ mode checks, stale or reused reviews, the loop guard at commit, and drafts built
   analyzer, so embeddings or query rewriting cover that.
 - `pip install relate-db` installs the Python library; the `relate` command-line tool (`pull`, `push`, `serve`) is a
   separate install (`install.sh` / `install.ps1` from relatedb.ai). The Python API has no `pull`.
-- The relate installer fetches the latest CLI (1.0.2 today) while PyPI has `relate-db` 1.0.1: a store written by the
-  1.0.2 CLI opened fine in the 1.0.1 library in our tests.
+- The relate installer always fetches the latest CLI and can't pin a version. A store written by a newer relate can't
+  be opened by an older library (`storage error: unsupported snapshot version 9`, a 1.6.0 store opened by 1.0.1), so
+  `sandbox/pull.py` uses `relate pull` only when the CLI's version matches `relate-db`'s, and otherwise copies through
+  the Neo4j driver (`tests/test_pull_cli_guard_offline.py`).
+- Upgrading from 1.0.1 to 1.6.0: 1.6.0 opens a 1.0.x store as is read-only, and converts it to its format on the first
+  writable open, keeping everything (learned templates, questions, what-ifs, the vector index). The conversion is
+  one-way: back up `kb/northwind_kb.rl` (and the Colab copy on Drive) before the first run if you may go back.
 - `relate pull` talks to Aura over the HTTP Query API, refuses a non-empty destination (a re-pull is never a merge),
   and `relate push` never deletes on the remote. So a fresh scratch store per experiment, and governed Cypher, not
   `push`, for changes that move state relationships.
@@ -753,8 +782,41 @@ mode checks, stale or reused reviews, the loop guard at commit, and drafts built
   business data: write-on-approve from the agent, or `relate push`. Open decisions: model version, and scope.
 - A governed action to reject stuck zero-quantity POs (roles to decide).
 - Measure voyage-4-nano against the 9/12 baseline.
+- Tune restock thresholds by playing the business forward: replay recent demand under a few `StockThreshold` levels
+  (the same pull, replay and compare as the what-if and stuck orders, with restock POs landing one lead time later)
+  and compare stockouts, orders delayed and stock held; a governed change with a `ThresholdChange` audit node. Left
+  out of the POC because it repeats the same pattern a third time.
 
 ## Changelog
+
+- **Fewer tokens per question:** an answered question is compacted to the question, the answer and what ran
+  (template or query), so later questions no longer re-send its tool calls and results; the conversation so far is
+  read from the prompt cache; query rows go to the model as columns + value lists. In a scripted 12-question session
+  the history sent drops from about 656,000 tokens to about 121,000, most of it cached. Follow-ups still work. The
+  system prompt carries a schema index (node-type and workflow-step names, ~270 tokens) instead of the full schema
+  (~5,800): properties and relationship patterns come from `get_schema` for the types a question needs, and search
+  hits name each template's node types.
+
+- **Relate 1.7.0** (released the day after the move to 1.6.0): same storage format as 1.6.0, so stores
+  open both ways; every offline suite passes (275 checks) and retrieval stays at 9/12. It also matches the CLI the
+  installer now fetches, so the what-if uses `relate pull` again.
+
+- **Relate 1.6.0** (from 1.0.1): `relate-db==1.6.0`. Existing stores carry over (converted on the first writable
+  open, one-way); every offline suite passes unchanged (274 checks) and retrieval stays at 9/12. `relate pull` is used
+  only when the CLI matches the library (the 1.6.0 CLI against the 1.0.1 library gave "unsupported snapshot version 9"
+  in the what-if).
+
+- **December, after stage 9:** the *PO and RFQ decision trace* read template (every decision on the most recently
+  closed POs and their RFQs: who, when, through which channel and why), with `decision_trace` in
+  `agent/procurement.py`, `GET /api/trace` and a *Decision trace* section on the Audit tab; `whatifs()` (what-if
+  history) in the knowledge store and the notebooks. Seeing the memory: `show_graph()` draws the knowledge store in
+  the notebook (memory, workflow step, ontology), and `kb/kb_export.py` exports a copy as one Cypher script for Neo4j's
+  Relate playground, with steps and eight example queries in the notebook (`tests/test_kb_export_offline.py`). Agent:
+  after the save-template prompt it gives its full answer instead of only reporting the save. Colab: the repository
+  and branch come from Colab secrets (`REPO_URL`, `REPO_BRANCH`, with `GITHUB_TOKEN` for a private repository), git
+  never waits for a prompt; rerunning the store step closes the signed-in session first (no "storage locked");
+  `neo4j-viz`, `comm` and `traitlets>=5.10` installed up front, with one restart asked for when an older `traitlets`
+  is loaded; the graph shown in its own frame. Windows: `run_vetting_standby.bat`.
 
 - **Stage 9 / model v2.3.4:** priority POs. Model: the `PriorityPoS` state (`HAS_PRIORITY_PO_STATE`,
   `IS_PRIORITY_PO_STATE`) and `PRIORITY_FOR` from the PO to each stuck order; the governed stuck-orders template writes

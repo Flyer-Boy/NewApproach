@@ -52,15 +52,25 @@ class RelateAura(Aura):
             return {"error": f"{type(exc).__name__}: {exc}"}
 
 
+def _rows_as_dicts(result):
+    """Tool results reach the model with rows as columns + value lists; the scripted steps read them as dicts."""
+    if isinstance(result, dict) and "columns" in result and isinstance(result.get("rows"), list):
+        return {**result, "rows": [dict(zip(result["columns"], r)) for r in result["rows"]]}
+    return result
+
+
 class ScriptedClient:
     """Stands in for anthropic.Anthropic(): each step looks at the last tool result and decides the next call."""
     def __init__(self, steps):
         self.steps = steps
         self.messages = self
+        self.sent = []   # the messages of every call, to check what the model is sent
 
     def create(self, **kw):
         last = kw["messages"][-1]["content"]
-        last_result = json.loads(last[0]["content"]) if isinstance(last, list) else None
+        is_result = isinstance(last, list) and last[0].get("type") == "tool_result"
+        last_result = _rows_as_dicts(json.loads(last[0]["content"])) if is_result else None
+        self.sent.append(kw["messages"])
         action = self.steps.pop(0)(last_result)
         usage = NS(model_dump=lambda: {"input_tokens": 10, "output_tokens": 5})
         if action[0] == "text":
@@ -105,6 +115,35 @@ def main():
     def keep(key, value=None):
         return lambda r: (seen.__setitem__(key, r), value)[1]
 
+    # A sign-in that fails after opening the store must close it (else "storage locked" for every later open).
+    if not STORE.exists():
+        build(STORE)
+    real_kb, real_aura, real_client = agent_mod.KnowledgeBase, agent_mod.Aura, agent_mod.anthropic.Anthropic
+
+    class FailingAura:
+        def __init__(self):
+            raise ConnectionError("Aura unreachable (test)")
+
+    agent_mod.KnowledgeBase = lambda read_only=False: real_kb(STORE, read_only=read_only)
+    agent_mod.Aura, agent_mod.anthropic.Anthropic = FailingAura, lambda: object()
+    kept = None   # Jupyter and Colab keep the last error's traceback (for %debug), which keeps the half-built session alive
+    try:
+        agent_mod.Session("25", "scripted")
+        failed = False
+    except ConnectionError as e:
+        failed, kept = True, e
+    finally:
+        agent_mod.KnowledgeBase, agent_mod.Aura, agent_mod.anthropic.Anthropic = real_kb, real_aura, real_client
+    try:
+        real_kb(STORE, read_only=False).close()
+        reopened = True
+    except Exception as e:  # noqa: BLE001
+        print("   ", e)
+        reopened = False
+    check("a sign-in that fails halfway closes the knowledge store (no 'storage locked' afterwards)", failed and reopened)
+    del kept
+
+
     # 1. Template found by search, run, and its use recorded in relate
     s = make_session("12", [
         lambda r: ("search_templates", {"query": "Supplier RFQ rejection rate"}),
@@ -121,6 +160,31 @@ def main():
     check("Interaction recorded with answer, tokens and USED -> template (useCount 1)",
           len(used) == 1 and used[0]["t"].startswith("Supplier Reliability") and used[0]["c"] == 1
           and used[0]["a"].startswith("Exotic") and used[0]["mc"] == 3 and used[0]["it"] == 30)
+
+    # Token use: rows go out as columns + values; every call caches the conversation so far; an answered question
+    # is compacted to question + answer + what ran, and a follow-up starts from that.
+    results = [json.loads(m[-1]["content"][0]["content"]) for m in s.client.sent
+               if m[-1]["content"][0].get("type") == "tool_result"]
+    sent_rows = next(r for r in results if "rows" in r)
+    check("query rows are sent as columns + value lists", sent_rows["columns"][0] == "s.CompanyName"
+          and isinstance(sent_rows["rows"][0], list))
+    check("every model call carries one cache breakpoint on the newest block",
+          all(m[-1]["content"][-1].get("cache_control") == {"type": "ephemeral"} for m in s.client.sent)
+          and all("cache_control" not in str(x.get("content")) for m in s.client.sent for x in m[:-1]))
+    kept = s.messages[-1]["content"]
+    check("an answered question is compacted to question + answer + what ran",
+          len(s.messages) == 2 and kept.startswith("Exotic") and "Ran: template supplier_reliability" in kept)
+    system = "".join(b["text"] for b in s._system_prompt())
+    check("the system prompt carries the schema index (names), not the full schema",
+          "call get_schema for properties" in system and "PurchaseOrder" in system and " KEY" not in system
+          and len(s.kb.schema_index()) < len(s.kb.full_schema()) / 10)
+    check("search hits name each template's node types (for get_schema)", "PurchaseOrder" in
+          [l for t in s.tool("search_templates", {"query": "POs awaiting approval"})["templates"] for l in (t["labels"] or [])])
+    s.client.steps += [lambda r: ("text", "Tokyo Traders has none (live snapshot).")]
+    s.ask("And which have none?")
+    first_call = s.client.sent[-1]
+    check("a follow-up is sent the compact history, not the earlier tool calls",
+          len(first_call) == 3 and first_call[1]["content"].startswith("Exotic") and len(s.messages) == 4)
     s.close()
 
     # 2. Guard rails: no query before a search; writes rejected
@@ -155,6 +219,10 @@ RETURN count(po) AS waitingPOs, round(sum(cost), 2) AS totalValue"""
     check("save refused for a query that hasn't run yet", "refused" in seen["untested"])
     check("new query answers correctly", seen["newrows"]["rows"] == [{"waitingPOs": 2, "totalValue": 21000.0}])
     check("declining at the prompt saves nothing", "refused" in seen["declined"])
+    check("after declining, the agent is told to give its full answer",
+          "complete answer" in seen["declined"].get("next", "") and "not saved" in seen["declined"]["next"])
+    check("after saving, the agent is told to give its full answer, not just report the save",
+          "complete answer" in seen["saved"].get("next", "") and "was saved as template" in seen["saved"]["next"])
     saved = seen["saved"].get("saved", {})
     check("approved query saved as a template linked to the ontology and a workflow",
           saved.get("name", "").startswith("pos_awaiting_approval") and "PurchaseOrder" in saved.get("labels", [])
@@ -215,7 +283,7 @@ RETURN count(po) AS waitingPOs, round(sum(cost), 2) AS totalValue"""
                           RETURN count(q) AS c""")[0]["c"]
     uses = k._rows("MATCH (q:QueryTemplate) WHERE q.title STARTS WITH 'Supplier Reliability' RETURN q.useCount AS c")[0]["c"]
     check(f"rebuild keeps {stats['learned_templates']} learned templates and all {before} interactions",
-          after == before == 5 and stats["learned_templates"] == 2)
+          after == before == 6 and stats["learned_templates"] == 2)   # 6: scenario 1 now asks a follow-up
     check("learned template re-linked to the ontology and its interaction after rebuild", relinked == 1)
     check("template use counts survive the rebuild", uses == 1)
     check("learned template naming a removed label is kept as needs-review and hidden from search",

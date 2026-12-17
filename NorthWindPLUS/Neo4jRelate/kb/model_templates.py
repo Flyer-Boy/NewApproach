@@ -2,9 +2,10 @@
 Templates read straight from the model files, without the knowledge store.
 
 The knowledge store (kb/northwind_kb.rl) is built from the same files, but relate allows no other connection --
-not even a read-only one -- while a process has a store open for writing (tested with relate 1.0.1). The web UI's
-API runs next to the agent, so it reads the governed templates from the import script instead. It only needs
-fixed templates by title, which come from the model files either way: no learned knowledge is involved.
+not even a read-only one -- while a process has a store open for writing (tested with relate 1.0.1; relate 1.6.0
+documents the same for a .rl file). The web UI's API runs next to the agent, so it reads the governed templates
+from the import script instead. It only needs fixed templates by title, which come from the model files either way:
+no learned knowledge is involved.
 
 Same interface as KnowledgeBase.template_by_title, so agent/procurement.py works with either.
 """

@@ -141,7 +141,7 @@ class KnowledgeBase:
             MATCH (q:QueryTemplate {name:n}) WHERE q.governance IN $govern AND coalesce(q.status, 'seed') <> 'needs-review'
             OPTIONAL MATCH (q)-[:PART_OF]->(w:WorkflowStep)
             RETURN q.name AS name, q.title AS title, q.description AS description, q.governance AS governance,
-                   q.kind AS kind, q.params AS params, q.cypher AS cypher, q.source AS source,
+                   q.kind AS kind, q.params AS params, q.cypher AS cypher, q.source AS source, q.labels AS labels,
                    coalesce(q.useCount, 0) AS useCount, collect(DISTINCT w.name) AS workflow""",
                              {"names": list(fused), "govern": govern})
         for d in details:
@@ -207,6 +207,17 @@ class KnowledgeBase:
         lines.append("\n# Workflow steps")
         for r in self._rows("MATCH (w:WorkflowStep) RETURN w.name AS n, w.description AS d ORDER BY n"):
             lines.append(f"- {r['n']}: {r['d']}")
+        return "\n".join(lines)
+
+    def schema_index(self) -> str:
+        """Just the names: node types by category and the workflow steps. The agent's system prompt carries this;
+        properties and relationship patterns come from get_schema (schema_for) for the node types a question needs."""
+        lines = ["# Node types (names only: call get_schema for properties and relationships)"]
+        for r in self._rows("""MATCH (n:NodeType) WITH n.category AS cat, n.name AS name ORDER BY name
+                               RETURN cat, collect(name) AS names ORDER BY cat DESC"""):
+            lines.append(f"- {r['cat']}: {', '.join(r['names'])}")
+        steps = [r["n"] for r in self._rows("MATCH (w:WorkflowStep) RETURN w.name AS n ORDER BY n")]
+        lines.append("\n# Workflow steps\n" + ", ".join(steps))
         return "\n".join(lines)
 
     # ---------------- learning loop (writes) ----------------
