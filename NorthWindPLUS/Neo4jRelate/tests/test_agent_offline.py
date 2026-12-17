@@ -174,6 +174,12 @@ def main():
     kept = s.messages[-1]["content"]
     check("an answered question is compacted to question + answer + what ran",
           len(s.messages) == 2 and kept.startswith("Exotic") and "Ran: template supplier_reliability" in kept)
+    system = "".join(b["text"] for b in s._system_prompt())
+    check("the system prompt carries the schema index (names), not the full schema",
+          "call get_schema for properties" in system and "PurchaseOrder" in system and " KEY" not in system
+          and len(s.kb.schema_index()) < len(s.kb.full_schema()) / 10)
+    check("search hits name each template's node types (for get_schema)", "PurchaseOrder" in
+          [l for t in s.tool("search_templates", {"query": "POs awaiting approval"})["templates"] for l in (t["labels"] or [])])
     s.client.steps += [lambda r: ("text", "Tokyo Traders has none (live snapshot).")]
     s.ask("And which have none?")
     first_call = s.client.sent[-1]

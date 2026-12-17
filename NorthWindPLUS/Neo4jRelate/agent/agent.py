@@ -141,8 +141,9 @@ allow (only the tools you are given; each one checks the role again and asks the
 How to work:
 - Rewrite the question into the model's vocabulary, then search_templates (required before any query). If a
   template fits, run it (adapt parameters or filters as needed) and pass its name as `template`. If none fits,
-  use get_schema and write new Cypher from the schema below.
-- Use only labels, relationship types and properties that exist in the schema. Relationship direction matters.
+  call get_schema for the node types involved (the index below lists every node type) and write new Cypher from it.
+- Use only labels, relationship types and properties that a template or get_schema shows. Relationship direction
+  matters.
 - State lives in relationships to Collection nodes (see the principles), not in properties.
 - If a query errors or returns warnings, read them, fix the query and retry (at most twice), then explain.
 - Numbers: take every count, total and average from query results. If the answer needs a total or a count of
@@ -260,7 +261,7 @@ class Session:
         return [
             {"type": "text", "text": RULES.format(user=user_line, role_rules=role_rules)},
             {"type": "text",
-             "text": "Model principles:\n- " + "\n- ".join(self.kb.principles()) + "\n\n" + self.kb.full_schema(),
+             "text": "Model principles:\n- " + "\n- ".join(self.kb.principles()) + "\n\n" + self.kb.schema_index(),
              "cache_control": {"type": "ephemeral"}},   # the big, stable part: cached across turns
         ]
 
@@ -291,8 +292,8 @@ class Session:
         if name == "search_templates":
             self.searched = True
             hits = self.kb.search_templates(args["query"], k=5)
-            return {"templates": [{k: t[k] for k in ("name", "title", "description", "governance", "params", "cypher", "source")}
-                                  for t in hits]}
+            return {"templates": [{k: t.get(k) for k in ("name", "title", "description", "governance", "params", "cypher",
+                                                       "source", "labels")} for t in hits]}
         if name == "get_schema":
             return {"schema": self.kb.schema_for(args["labels"]) or "No such node types."}
         if name == "run_read_query":

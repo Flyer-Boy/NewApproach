@@ -514,7 +514,7 @@ tools/demo_readiness.py            checks the graph is ready for a demo (read-on
 ## Pruebas
 
 ```
-python tests/test_agent_offline.py     # 34 checks
+python tests/test_agent_offline.py     # 36 checks
 python tests/test_aura_driver_path.py  # 8 checks
 python tests/test_whatif_offline.py    # 23 checks; 26 with RELATE_BIN set to a relate CLI
 python tests/test_procurement_offline.py  # 61 checks
@@ -571,7 +571,9 @@ Las pruebas offline usan relate dos veces: como almacén de conocimiento del age
   (plantilla o consulta), así que las preguntas siguientes ya no reenvían sus llamadas a herramientas ni sus
   resultados; la conversación se lee de la caché de prompts; las filas van al modelo como columnas + listas de
   valores. En una sesión simulada de 12 preguntas, el historial enviado baja de unos 656.000 tokens a unos 121.000, en
-  su mayoría desde la caché. Las preguntas de seguimiento siguen funcionando.
+  su mayoría desde la caché. Las preguntas de seguimiento siguen funcionando. El prompt de sistema lleva un índice del
+  esquema (nombres de tipos de nodo y de pasos del flujo, ~270 tokens) en lugar del esquema completo (~5.800): las
+  propiedades y los patrones de relación llegan con `get_schema` para los tipos que necesita cada pregunta.
 
 - **Relate 1.7.0** (publicada el día después del paso a 1.6.0): mismo formato de almacenamiento que 1.6.0, así que los
   almacenes se abren en ambos sentidos; todas las pruebas offline pasan (275 comprobaciones) y la búsqueda sigue en 9/12.

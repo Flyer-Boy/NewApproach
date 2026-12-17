@@ -715,7 +715,7 @@ tools/demo_readiness.py            checks the graph is ready for a demo (read-on
 ## Testing
 
 ```
-python tests/test_agent_offline.py     # 34 checks
+python tests/test_agent_offline.py     # 36 checks
 python tests/test_aura_driver_path.py  # 8 checks
 python tests/test_whatif_offline.py    # 23 checks; 26 with RELATE_BIN set to a relate CLI
 python tests/test_procurement_offline.py  # 61 checks
@@ -792,7 +792,10 @@ mode checks, stale or reused reviews, the loop guard at commit, and drafts built
 - **Fewer tokens per question:** an answered question is compacted to the question, the answer and what ran
   (template or query), so later questions no longer re-send its tool calls and results; the conversation so far is
   read from the prompt cache; query rows go to the model as columns + value lists. In a scripted 12-question session
-  the history sent drops from about 656,000 tokens to about 121,000, most of it cached. Follow-ups still work.
+  the history sent drops from about 656,000 tokens to about 121,000, most of it cached. Follow-ups still work. The
+  system prompt carries a schema index (node-type and workflow-step names, ~270 tokens) instead of the full schema
+  (~5,800): properties and relationship patterns come from `get_schema` for the types a question needs, and search
+  hits name each template's node types.
 
 - **Relate 1.7.0** (released the day after the move to 1.6.0): same storage format as 1.6.0, so stores
   open both ways; every offline suite passes (275 checks) and retrieval stays at 9/12. It also matches the CLI the
