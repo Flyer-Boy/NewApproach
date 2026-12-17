@@ -5,3 +5,4 @@ __pycache__/
 agent/logs/
 whatif/
 sandbox/scratch/
+kb/northwind_kb_playground.cypher

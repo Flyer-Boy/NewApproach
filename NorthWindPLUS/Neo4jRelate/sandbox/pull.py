@@ -3,7 +3,9 @@ Copies the part of the live graph that PO vetting needs into a fresh, local rela
 
 Two ways, same result:
   - `relate pull` (the relate CLI, over Aura's HTTP Query API): used whenever the `relate` binary is found
-    (RELATE_BIN, or on PATH). On Colab the notebook installs it.
+    (RELATE_BIN, or on PATH) and its version matches the relate Python library's. A newer CLI writes stores the
+    pinned library can't open ("unsupported snapshot version"), so then the fallback is used. On Colab the notebook
+    installs it.
   - a fallback copier: the same statement through the Neo4j Python driver in one read transaction, written into
     relate through the Python API. For machines without the CLI (and for the offline tests).
 
@@ -48,6 +50,33 @@ def find_cli() -> str | None:
     return os.environ.get("RELATE_BIN") or shutil.which("relate")
 
 
+_VERSIONS: dict[str, str | None] = {}
+
+
+def cli_version(cli: str) -> str | None:
+    """The relate CLI's version (x.y.z), or None if it can't be read."""
+    if cli not in _VERSIONS:
+        try:
+            r = subprocess.run([cli, "--version"], capture_output=True, text=True, timeout=30)
+            m = re.search(r"(\d+\.\d+\.\d+)", r.stdout + " " + r.stderr)
+            _VERSIONS[cli] = m.group(1) if m else None
+        except Exception:  # noqa: BLE001
+            _VERSIONS[cli] = None
+    return _VERSIONS[cli]
+
+
+def cli_mismatch(cli: str) -> str | None:
+    """Why this CLI can't be used, or None. A store written by one relate version can be unreadable to another
+    ("unsupported snapshot version"), and the pulled store is read here with the Python library, so the two must match."""
+    lib, tool = getattr(relate, "__version__", None), cli_version(cli)
+    if tool is None:
+        return f"couldn't read the relate CLI's version ({cli})"
+    if lib and tool != lib:
+        return (f"the relate CLI is {tool} but the Python library is {lib}, and stores written by one can't always be "
+                f"read by the other")
+    return None
+
+
 def _fresh(dest: Path):
     for f in dest.parent.glob(dest.name + "*"):   # the store and any sidecar files
         shutil.rmtree(f) if f.is_dir() else f.unlink()
@@ -60,13 +89,23 @@ def pull(dest: Path, aura=None, method: str = "auto", env: dict | None = None, q
     dest = Path(dest)
     _fresh(dest)
     cli = find_cli()
-    if method == "cli" or (method == "auto" and cli):
+    why_not = cli_mismatch(cli) if cli else None
+    if method == "cli":
         if not cli:
             raise RuntimeError("The relate CLI isn't installed (set RELATE_BIN or put `relate` on PATH).")
+        if why_not:
+            raise RuntimeError(f"Can't use relate pull: {why_not}. Install the matching CLI, or use the driver copy.")
+        return _pull_cli(cli, dest, env, query)
+    if method == "auto" and cli and not why_not:
         return _pull_cli(cli, dest, env, query)
     if aura is None:
-        raise RuntimeError("No relate CLI found, and no Aura connection was given for the fallback copier.")
-    return _pull_driver(dest, aura, query)
+        raise RuntimeError("No usable relate CLI" + (f" ({why_not})" if why_not else "") +
+                           ", and no Aura connection was given for the fallback copier.")
+    source = _pull_driver(dest, aura, query)
+    if why_not and method == "auto":
+        source["method"] = "driver (fallback: the relate CLI's version doesn't match the library)"
+        source["note"] = f"Copied through the Neo4j driver instead of relate pull: {why_not}."
+    return source
 
 
 def _pull_cli(cli: str, dest: Path, env: dict | None, query: str = PULL_QUERY) -> dict:

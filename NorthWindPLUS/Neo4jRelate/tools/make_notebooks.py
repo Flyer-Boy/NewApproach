@@ -244,6 +244,87 @@ hist = kb._rows(\"\"\"MATCH (i:Interaction) OPTIONAL MATCH (i)-[:USED|CREATED]->
 display(Markdown("**Recent questions**\\n\\n| Question | By | Templates | New queries | Model calls | Tokens in (+cached) / out |\\n|---|---|---|---|---|---|\\n" +
     "\\n".join(f"| {r['q']} | {r['who']} | {'<br>'.join(t[:60] for t in r['templates']) or '-'} | {r['newq'] or 0} | {r['calls']} | "
                f"{(r['tin'] or 0):,} (+{(r['tcache'] or 0):,}) / {(r['tout'] or 0):,} |" for r in hist)))"""),
+    md("""**See it as a graph.** The same knowledge store, drawn as nodes and relationships with relate's own
+`relate.viz` (the Neo4j visualization library). Three views:
+
+- `show_graph("memory")`: recent questions, the templates and what-ifs each one used or created, and the workflow
+  steps those templates belong to. This is what the agent remembers.
+- `show_graph("workflow", "Priority POs")`: one workflow step, with the relationship types it involves and the node
+  types they join. Try `"PO Vetting"`, `"RFQ"` or any name `show_graph("steps")` lists.
+- `show_graph("ontology")`: the whole business model the agent reasons with, every relationship type between the node
+  types (about 140 nodes).
+
+Drag nodes, zoom, and click one to see its properties. It reads the agent's own open connection to the store, so
+there's no second connection for relate to refuse."""),
+    code("""# neo4j-viz draws the graph (the install step put it in, with `comm` and traitlets 5.10+). If it's missing, install it
+# here; if this session still runs an older traitlets, only a restart helps.
+import traitlets
+if tuple(int(x) for x in traitlets.__version__.split(".")[:2]) < (5, 10):
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "neo4j-viz", "comm", "traitlets>=5.10"], check=True)
+    raise RuntimeError(f"The graph view needs traitlets 5.10+, and this session has {traitlets.__version__} loaded. "
+                       "It's now installed: Runtime > Restart session, then Runtime > Run all.")
+try:
+    import neo4j_viz  # noqa: F401
+except ImportError:
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "neo4j-viz", "comm"], check=True)
+    import importlib
+    for mod in [m for m in sys.modules if m.split(".")[0] in ("neo4j_viz", "anywidget", "comm")]:
+        del sys.modules[mod]
+    importlib.invalidate_caches()
+    import neo4j_viz  # noqa: F401
+from relate.viz import to_visualization_graph, render_html
+import html
+from IPython.display import HTML
+
+CAPTIONS = {"Interaction": "question", "QueryTemplate": "title", "WhatIf": "id", "WorkflowStep": "name",
+            "NodeType": "name", "RelType": "name"}
+VIEWS = {
+    "memory": \"\"\"MATCH (i:Interaction) WITH i ORDER BY i.startedAt DESC LIMIT 15
+                MATCH p = (i)-[:USED|CREATED|RAN]->(x)
+                OPTIONAL MATCH s = (x)-[:PART_OF]->(:WorkflowStep)
+                RETURN p, s\"\"\",
+    "workflow": \"\"\"MATCH p = (:WorkflowStep {name: $step})-[:INVOLVES]->(r:RelType)
+                  OPTIONAL MATCH s = (:NodeType)-[:SOURCE_OF]->(r)-[:TARGETS]->(:NodeType)
+                  RETURN p, s\"\"\",
+    "ontology": "MATCH p = (:NodeType)-[:SOURCE_OF]->(:RelType)-[:TARGETS]->(:NodeType) RETURN p",
+}
+
+def show_graph(view="memory", step="Priority POs"):
+    if view == "steps":
+        print(", ".join(r["name"] for r in session.kb._rows("MATCH (w:WorkflowStep) RETURN w.name AS name ORDER BY name")))
+        return
+    try:
+        vg = to_visualization_graph(session.kb.conn.execute(VIEWS[view], {"step": step}), node_caption=CAPTIONS)
+    except ValueError:      # nothing to draw
+        print("Nothing to draw yet" + (": ask the agent a few questions first." if view == "memory"
+                                       else f': no workflow step named "{step}" (see show_graph("steps")).'))
+        return
+    # The page is a full web document whose data block sits after its script. Colab (and some other front ends)
+    # run an output's scripts as soon as they are inserted, before that block exists ("Missing visualization
+    # data"), so show it in its own frame, where it loads like a normal page.
+    page = render_html(vg, width="100%", height="600px", fit=True).data
+    display(HTML(f'<div><iframe srcdoc="{html.escape(page, quote=True)}" style="width:100%;height:620px;border:0"></iframe></div>'))
+
+show_graph("memory")"""),
+    md("""**Explore it in Neo4j's Relate playground.** The playground at relatedb.ai runs relate in the browser
+(WebAssembly) with Neo4j's query editor and graph view. The next cell turns a copy of the knowledge store into one
+Cypher script, so you can rebuild it there and query it freely: the agent's memory (questions, templates, what-ifs),
+the ontology and the workflow steps. It stays private: the copy lives in that browser tab, nothing is uploaded, and
+the agent's own store isn't touched. Run the cell and follow its steps; it also lists queries to try."""),
+    code("""# Reload kb_export so a session that ran an earlier version of this notebook uses the current file.
+import importlib
+from IPython.display import HTML, display
+import kb_export
+importlib.reload(kb_export)
+from kb_export import playground_script, playground_panel
+script, counts = playground_script(session.kb.conn)
+script_file = Path("kb") / "northwind_kb_playground.cypher"
+script_file.write_text(script, encoding="utf-8")
+print(f"Copied the knowledge store into {script_file}: {counts['nodes']} nodes, {counts['relationships']} "
+      f"relationships, {len(script) / 1024:.0f} KB of Cypher.")
+print("File:", script_file.resolve(),
+      "(to download it: from google.colab import files; files.download(str(script_file)))" if "google.colab" in sys.modules else "")
+display(HTML(playground_panel(script)))"""),
 ]
 
 EVAL = [
@@ -286,8 +367,12 @@ from build_kb import build, needs_rebuild
 from kb_query import KnowledgeBase
 print("Project folder:", PROJECT)
 import shutil
-cli = os.environ.get("RELATE_BIN") or shutil.which("relate")
-print("relate CLI:", cli or "not found -- the what-if (step 5) will copy data through the Neo4j driver instead of relate pull")"""),
+sys.path.insert(0, str(PROJECT / "sandbox"))
+from pull import find_cli, cli_mismatch
+cli = find_cli()
+why_not = cli_mismatch(cli) if cli else None
+print("relate CLI:", "not found" if not cli else cli + (f" -- not used: {why_not}" if why_not else ""),
+      "-- the what-if (step 5) will copy data through the Neo4j driver" if (not cli or why_not) else "-- the what-if will use relate pull")"""),
         md(EMBED_MD.format(n=2, where_runs="on this machine")),
         code(STORE_CELL),
         md(SIGN_IN_MD.format(n=3)),
@@ -307,12 +392,29 @@ STORE_CELL = """EMBEDDINGS = "none"        # or "voyage-4-nano"
 REBUILD = False            # rebuild after editing kb/semantics.json or the model files (learning is kept)
 
 store = PROJECT / "kb" / "northwind_kb.rl"
-why = "REBUILD = True" if REBUILD else needs_rebuild(store, EMBEDDINGS)   # new model version, edited model files, ...
-if why:
-    print(f"Building the knowledge store: {why}.")
-    print(json.dumps(build(store, embeddings=EMBEDDINGS), indent=2))
-else:
-    print(f"Using {store.name} (embeddings: {EMBEDDINGS})")"""
+
+# Rerunning this step after signing in: the signed-in session still holds the store open, and relate allows one
+# connection per store ("storage locked"). Close it first; sign in again afterwards.
+if globals().get("session") is not None:
+    try:
+        session.close()
+        print("Closed the earlier signed-in session (sign in again after this step).")
+    except Exception:
+        pass
+    session = None
+try:
+    why = "REBUILD = True" if REBUILD else needs_rebuild(store, EMBEDDINGS)   # new model version, edited model files, ...
+    if why:
+        print(f"Building the knowledge store: {why}.")
+        print(json.dumps(build(store, embeddings=EMBEDDINGS), indent=2))
+    else:
+        print(f"Using {store.name} (embeddings: {EMBEDDINGS})")
+except Exception as e:
+    if "storage locked" not in str(e):
+        raise
+    raise RuntimeError("Another connection in this Python session still holds the knowledge store (relate allows one "
+                       "per store), for example a sign-in that failed halfway. Restart the Python session (Colab: "
+                       "Runtime > Restart session; Jupyter: Kernel > Restart), then run all the cells again.") from None"""
 
 
 def colab_notebook():
@@ -453,7 +555,14 @@ if r.returncode:
     raise RuntimeError("pip install failed (see above)")
 if "previously imported" in (r.stdout + r.stderr):
     print("Colab needs to restart the session to use the upgraded packages: click 'Restart session' if it offers, "
-          "or Runtime > Restart session, then Runtime > Run all.")"""),
+          "or Runtime > Restart session, then Runtime > Run all.")
+
+# The graph views (step 9) need traitlets 5.10+. Colab loads its own older traitlets when the session starts, so
+# an upgrade only takes effect after a restart. Stop here (before signing in) rather than fail later in step 9.
+import traitlets
+if tuple(int(x) for x in traitlets.__version__.split(".")[:2]) < (5, 10):
+    raise RuntimeError(f"traitlets was upgraded, but this session still has {traitlets.__version__} loaded. "
+                       "Choose Runtime > Restart session, then Runtime > Run all (it finishes this step in seconds).")"""),
         md("""The **relate command-line tool** gives the what-if section (step 7) `relate pull`. It isn't part of
 `pip install relate-db`; this cell runs relate's official installer, which checks the download's signature and puts
 the binary in `~/.local/bin`. Set `INSTALL_RELATE_CLI = False` to skip it: the what-if then copies the data through the
@@ -469,9 +578,17 @@ if INSTALL_RELATE_CLI and not cli.exists():
     r = subprocess.run("curl -sSfL https://relatedb.ai/install.sh | bash", shell=True, capture_output=True, text=True)
     print((r.stdout + r.stderr).strip()[-1500:])
 if cli.exists():
+    import re
+    from importlib.metadata import version
     os.environ["RELATE_BIN"] = str(cli)
-    print(subprocess.run([str(cli), "--version"], capture_output=True, text=True).stdout.splitlines()[0],
-          "-- the what-if will use relate pull")
+    shown = subprocess.run([str(cli), "--version"], capture_output=True, text=True).stdout.strip()
+    tool, lib = (re.findall(r"\\d+\\.\\d+\\.\\d+", shown) or [None])[0], version("relate-db")
+    if tool == lib:
+        print(shown.splitlines()[0], "-- the what-if will use relate pull")
+    else:
+        # A store written by a newer relate can't be opened by the pinned library ("unsupported snapshot version").
+        print(f"relate CLI {tool or '(version unknown)'} doesn't match the relate library {lib}: the what-if and the "
+              "stuck-orders simulation will copy data through the Neo4j driver instead of relate pull.")
 else:
     print("No relate CLI: the what-if will copy the data through the Neo4j driver instead.")"""),
         md("""## 3. Keys from Colab Secrets
@@ -514,12 +631,29 @@ if IN_COLAB and USE_DRIVE:
         shutil.copy(DRIVE_STORE, store)
         print("Copied the knowledge store from Drive.")
 
-why = "REBUILD = True" if REBUILD else needs_rebuild(store, EMBEDDINGS)   # new model version, edited model files, ...
-if why:
-    print(f"Building the knowledge store: {why}.")
-    print(json.dumps(build(store, embeddings=EMBEDDINGS), indent=2))
-else:
-    print(f"Using {store.name} (embeddings: {EMBEDDINGS})")"""),
+
+# Rerunning this step after signing in: the signed-in session still holds the store open, and relate allows one
+# connection per store ("storage locked"). Close it first; sign in again afterwards.
+if globals().get("session") is not None:
+    try:
+        session.close()
+        print("Closed the earlier signed-in session (sign in again after this step).")
+    except Exception:
+        pass
+    session = None
+try:
+    why = "REBUILD = True" if REBUILD else needs_rebuild(store, EMBEDDINGS)   # new model version, edited model files, ...
+    if why:
+        print(f"Building the knowledge store: {why}.")
+        print(json.dumps(build(store, embeddings=EMBEDDINGS), indent=2))
+    else:
+        print(f"Using {store.name} (embeddings: {EMBEDDINGS})")
+except Exception as e:
+    if "storage locked" not in str(e):
+        raise
+    raise RuntimeError("Another connection in this Python session still holds the knowledge store (relate allows one "
+                       "per store), for example a sign-in that failed halfway. Restart the Python session (Colab: "
+                       "Runtime > Restart session; Jupyter: Kernel > Restart), then run all the cells again.") from None"""),
         md(EMBED_NOTE_COLAB),
         md(SIGN_IN_MD.format(n=5)),
         code(SIGN_IN),

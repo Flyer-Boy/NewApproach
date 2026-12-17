@@ -16,7 +16,7 @@ Sus acciones hasta ahora: un administrador de políticas puede ensayar y cambiar
 
 Neo4j Aura sigue siendo el sistema de registro. El conocimiento del agente (la ontología, una biblioteca de Cypher probado, el historial de preguntas, todo lo que ha aprendido) reside en **[Relate by Neo4j](https://relatedb.ai/)**, una base de datos de grafos embebida que se ejecuta dentro del propio proceso Python del agente.
 
-> Prueba de concepto. Relate 1.0.1 · Neo4j Aura con GRAPH TYPE (Cypher 25) · Claude mediante el Anthropic SDK ·
+> Prueba de concepto. Relate 1.7.0 · Neo4j Aura con GRAPH TYPE (Cypher 25) · Claude mediante el Anthropic SDK ·
 > Modelo NorthWind PLUS v2.3.4
 
 ---
@@ -247,6 +247,28 @@ Inicializado a partir del modelo v2.3.4: **49 tipos de nodo, 92 tipos de relaci�
 | `simulation` | Las propias acciones de los bucles; solo conocimiento de contexto |
 
 Los significados de negocio están en `kb/semantics.json`, redactados a partir de los comentarios del script de importación (por ejemplo, *"SupplierNewPoS answers the Supplier's question 'Do I have any new POs?'"*). Editar ese fichero es la forma de enseñar al agente más cosas sobre el negocio.
+
+### Verlo y consultarlo
+
+- **En el notebook** (paso "Lo que aprendió el agente"): `show_graph("memory" | "workflow" | "ontology")` dibuja el
+  grafo en la celda.
+- **En el playground de Relate de Neo4j** ([relatedb.ai/playground](https://relatedb.ai/playground/)): la celda
+  siguiente exporta una copia del almacén como un único script Cypher (`kb/kb_export.py`; también
+  `python kb/kb_export.py [store.rl] [out.cypher]`). Abre el playground, pulsa *Load sample data* para pasar su
+  pantalla de bienvenida, pega el script en el editor y ejecútalo (unos 10 segundos): tendrás la memoria, la ontología
+  y las plantillas del agente en el editor y la vista de grafo de Neo4j, privadas en esa pestaña del navegador. La
+  celda muestra los pasos y ocho consultas para probar, cada una con un botón de copiar. Los embeddings se omiten.
+- **En Neo4j Browser** (en tu PC, con cualquier Cypher): instala la CLI de relate (PowerShell en Windows:
+  `irm https://relatedb.ai/install.ps1 | iex`) y sirve una *copia* del almacén, para que el agente y la interfaz web
+  mantengan el suyo:
+
+  ```
+  copy kb\northwind_kb.rl %TEMP%\kb_view.rl
+  relate serve --database %TEMP%\kb_view.rl --bolt 7687 --http 7474
+  ```
+
+  Abre Neo4j Browser (Neo4j Desktop o browser.neo4j.io) en otra pestaña y conéctate a `bolt://localhost:7687`. Prueba
+  primero "No authentication"; la guía "Authentication and TLS" de relate explica cómo definir una credencial.
 
 ## Cómo responde el agente
 
@@ -492,15 +514,17 @@ tools/demo_readiness.py            checks the graph is ready for a demo (read-on
 ## Pruebas
 
 ```
-python tests/test_agent_offline.py     # 27 checks
+python tests/test_agent_offline.py     # 34 checks
 python tests/test_aura_driver_path.py  # 8 checks
-python tests/test_whatif_offline.py    # 22 checks; 25 with RELATE_BIN set to a relate CLI
+python tests/test_whatif_offline.py    # 23 checks; 26 with RELATE_BIN set to a relate CLI
 python tests/test_procurement_offline.py  # 61 checks
 python tests/test_procurement_api.py   # 56 checks: the web UI's API
 python tests/test_unblock_offline.py   # 43 checks: stuck customer orders
-python tests/test_priority_offline.py  # 16 checks: priority POs in the simulation (v2.3.4)
+python tests/test_priority_offline.py  # 17 checks: priority POs in the simulation (v2.3.4)
 python tests/test_demo_readiness_offline.py  # 13 checks: the demo readiness check
 python tests/test_decision_trace_offline.py   # 6 checks: the PO and RFQ decision trace template
+python tests/test_kb_export_offline.py       # 11 checks: the knowledge-store export for the playground
+python tests/test_pull_cli_guard_offline.py  # 7 checks: relate pull only with a CLI matching relate-db
 python kb/eval_search.py               # retrieval: 9/12 without embeddings
 ```
 
@@ -512,7 +536,8 @@ Las pruebas offline usan relate dos veces: como almacén de conocimiento del age
 - Sin APOC, así que las llamadas `apoc.lock.nodes` de la simulación solo se ejecutan en Aura; las plantillas se guardan en relate, pero solo se ejecutan en Aura.
 - La búsqueda full-text solo encontraba palabras completas ("rejected" no encontraba "Rejection"). No encontramos un analizador con stemming, así que los embeddings o la reescritura de la pregunta cubren ese hueco.
 - `pip install relate-db` instala la biblioteca de Python; la herramienta de línea de comandos `relate` (`pull`, `push`, `serve`) se instala aparte (`install.sh` / `install.ps1` desde relatedb.ai). La API de Python no tiene `pull`.
-- El instalador de relate descarga la CLI más reciente (hoy la 1.0.2), mientras que PyPI tiene `relate-db` 1.0.1: en nuestras pruebas, un almacén escrito por la CLI 1.0.2 se abrió sin problemas con la biblioteca 1.0.1.
+- El instalador de relate siempre descarga la CLI más reciente y no permite fijar una versión. Un almacén escrito por un relate más nuevo no se puede abrir con una biblioteca más antigua (`storage error: unsupported snapshot version 9`, un almacén de 1.6.0 abierto con 1.0.1), así que `sandbox/pull.py` usa `relate pull` solo cuando la versión de la CLI coincide con la de `relate-db` y, si no, copia mediante el driver de Neo4j (`tests/test_pull_cli_guard_offline.py`).
+- Actualizar de 1.0.1 a 1.6.0: 1.6.0 abre un almacén 1.0.x tal cual en solo lectura y lo convierte a su formato en la primera apertura con escritura, conservándolo todo (plantillas aprendidas, preguntas, what-ifs, el índice vectorial). La conversión es de un solo sentido: haz una copia de `kb/northwind_kb.rl` (y de la copia de Colab en Drive) antes de la primera ejecución si puedes necesitar volver atrás.
 - `relate pull` habla con Aura mediante la HTTP Query API, rechaza un destino que no esté vacío (volver a copiar nunca es una fusión) y `relate push` nunca borra en el remoto. Por eso, un almacén de borrador nuevo para cada experimento, y Cypher gobernado, no `push`, para los cambios que mueven relaciones de estado.
 - `datetime()` vuelve como un objeto `Temporal` de relate en Python.
 
@@ -534,8 +559,37 @@ Las pruebas offline usan relate dos veces: como almacén de conocimiento del age
 - Copiar las plantillas guardadas (y quizá el historial de preguntas) al grafo de Aura, para poder consultarlas junto a los datos de negocio: escritura al aprobar desde el agente, o `relate push`. Decisiones abiertas: versión del modelo y alcance.
 - Una acción gobernada para rechazar las POs atascadas con cantidad cero (roles por decidir).
 - Medir voyage-4-nano frente a la referencia de 9/12.
+- Ajustar los umbrales de reposición haciendo avanzar el negocio: reproducir la demanda reciente con varios niveles de
+  `StockThreshold` (la misma copia, reproducción y comparación que el what-if y los pedidos atascados, con POs de
+  reposición que llegan un plazo de entrega después) y comparar roturas de stock, pedidos retrasados y stock
+  mantenido; un cambio gobernado con un nodo de auditoría `ThresholdChange`. Fuera de la POC porque repite el mismo
+  patrón una tercera vez.
 
 ## Historial de cambios
+
+- **Menos tokens por pregunta:** una pregunta respondida se compacta a la pregunta, la respuesta y lo que se ejecutó
+  (plantilla o consulta), así que las preguntas siguientes ya no reenvían sus llamadas a herramientas ni sus
+  resultados; la conversación se lee de la caché de prompts; las filas van al modelo como columnas + listas de
+  valores. En una sesión simulada de 12 preguntas, el historial enviado baja de unos 656.000 tokens a unos 121.000, en
+  su mayoría desde la caché. Las preguntas de seguimiento siguen funcionando.
+
+- **Relate 1.7.0** (publicada el día después del paso a 1.6.0): mismo formato de almacenamiento que 1.6.0, así que los
+  almacenes se abren en ambos sentidos; todas las pruebas offline pasan (275 comprobaciones) y la búsqueda sigue en 9/12.
+  Coincide además con la CLI que descarga ahora el instalador, así que el what-if vuelve a usar `relate pull`.
+
+- **Relate 1.6.0** (desde 1.0.1): `relate-db==1.6.0`. Los almacenes existentes se conservan (se convierten en la
+  primera apertura con escritura, en un solo sentido); todas las pruebas offline pasan sin cambios (274 comprobaciones)
+  y la búsqueda sigue en 9/12. `relate pull` solo se usa cuando la CLI coincide con la biblioteca.
+
+- **Diciembre, después de la etapa 9:** la plantilla de lectura *PO and RFQ decision trace* (cada decisión sobre las
+  POs cerradas más recientes y sus RFQs: quién, cuándo, por qué canal y por qué), con `decision_trace` en
+  `agent/procurement.py`, `GET /api/trace` y una sección *Decision trace* en la pestaña Audit; `whatifs()` (historial
+  de what-ifs) en el almacén y los notebooks. Ver la memoria: `show_graph()` dibuja el almacén en el notebook, y
+  `kb/kb_export.py` exporta una copia para el playground de Relate, con pasos y ocho consultas de ejemplo. Agente:
+  después de la pregunta de guardar plantilla da su respuesta completa. Colab: repositorio y rama desde los secretos
+  (`REPO_URL`, `REPO_BRANCH`, `GITHUB_TOKEN`), git nunca espera un prompt, el paso del almacén se puede repetir sin
+  "storage locked", `neo4j-viz`, `comm` y `traitlets>=5.10` instalados al principio, el grafo en su propio marco.
+  Windows: `run_vetting_standby.bat`.
 
 - **Etapa 9 / modelo v2.3.4:** POs prioritarias. Modelo: el estado `PriorityPoS` (`HAS_PRIORITY_PO_STATE`, `IS_PRIORITY_PO_STATE`) y `PRIORITY_FOR` de la PO a cada pedido atascado; la plantilla gobernada de pedidos atascados escribe ahí y enlaza los pedidos; todo recuento de stock ya en camino incluye las POs prioritarias; la consulta de lectura *Priority POs*; la comprobación de "más de un estado activo" cuenta los estados Priority y Cancelled (una PO cancelada aparecía como sin estado). Harness: `l3_approve_priority` (L3 aprueba cualquier coste, antes que las demás aprobaciones) y prioridad en todas las colas siguientes, sin rechazo de RFQ. Agente e UI: las POs de pedidos atascados van directamente a L3; la pestaña Audit muestra las POs prioritarias y sus pedidos. Script de actualización desde la v2.3.3; `tests/toy_priority.py` y `tests/test_priority_offline.py`.
 

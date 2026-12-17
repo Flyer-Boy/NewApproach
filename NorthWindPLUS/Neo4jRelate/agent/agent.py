@@ -43,6 +43,7 @@ import procurement                  # noqa: E402
 
 DEFAULT_MODEL = "claude-sonnet-5-5"
 MAX_ROWS_TO_MODEL = 50
+MAX_CYPHER_KEPT = 1500   # characters of a new query kept in the conversation after its question is answered
 POLICY_TEMPLATE_TITLE = "Change the approval bands (governed)"
 PREVIEW_TEMPLATE_TITLE = "Preview (read-only) -- how the current and the proposed bands"
 POLICY_ROLE = "ProcurementPolicyAdmin"
@@ -148,8 +149,10 @@ How to work:
   groups (e.g. "how many suppliers have no rejections"), compute it in Cypher -- don't add numbers up yourself.
 - Answer in plain business language. Say the numbers are a live snapshot (the simulation keeps changing them).
   End with one short line: the template you used, or that you wrote a new query.
-- After answering with a NEW query that worked and would help others, call save_template once (generalized
-  with $parameters). The user decides whether it's kept.
+- When a NEW query worked and would help others, call save_template once (generalized with $parameters),
+  before your final reply. The user decides whether it's kept. Your final reply must still answer the question in
+  full from the query results (the user only sees that reply); mention the save, or the decision not to save, in
+  one closing line.
 - Never invent numbers. If the data doesn't answer the question, say so.
 - Ask a clarifying question when the request is ambiguous (e.g. which time window, which supplier).
 - Changes: only through your governed tools, and only when the user asked for the change. Approval bands: only via
@@ -166,6 +169,35 @@ The current user is {user}.
 {role_rules}"""
 
 
+AFTER_SAVE = ("Now give your complete answer to the user's question from the query results: the user sees only "
+              "your final reply. End with one line saying the query {}.")
+
+
+def _for_model(output: dict) -> dict:
+    """Query rows as columns + value lists: the same data without repeating every column name on every row."""
+    rows = output.get("rows") if isinstance(output, dict) else None
+    if not rows or not all(isinstance(r, dict) for r in rows):
+        return output
+    columns = list(rows[0])
+    if any(list(r) != columns for r in rows):
+        return output
+    return {**output, "columns": columns, "rows": [[r[c] for c in columns] for r in rows]}
+
+
+def _cached(messages: list[dict]) -> list[dict]:
+    """The messages to send, with a cache breakpoint on the newest block, so the conversation so far is read from the
+    prompt cache on the next call instead of being billed in full again. Only one rolling breakpoint is added (the
+    system prompt has its own); the stored history is left unchanged."""
+    if not messages:
+        return messages
+    last = dict(messages[-1])
+    content = last["content"]
+    blocks = [{"type": "text", "text": content}] if isinstance(content, str) else [dict(b) for b in content]
+    blocks[-1] = {**blocks[-1], "cache_control": {"type": "ephemeral"}}
+    last["content"] = blocks
+    return messages[:-1] + [last]
+
+
 def _norm(cypher: str) -> str:
     return " ".join(cypher.split())
 
@@ -176,16 +208,28 @@ class Session:
         self.client = anthropic.Anthropic()
         self.model = model
         self.kb = KnowledgeBase(read_only=False)       # the agent writes its learning back to relate
-        self.aura = Aura()
-        self.employee_id = employee_id
-        self.user = self.aura.whoami(employee_id)
-        self.messages: list[dict] = []
-        self._setup_tools()
-        logs = ROOT / "agent" / "logs"
-        logs.mkdir(exist_ok=True)
-        self.log_path = logs / f"session-{datetime.now():%Y%m%d-%H%M%S}.jsonl"
-        self.system = self._system_prompt()
-        self._reset_question_state()
+        self.aura = None
+        try:
+            self.aura = Aura()
+            self.employee_id = employee_id
+            self.user = self.aura.whoami(employee_id)
+            self.messages: list[dict] = []
+            self._setup_tools()
+            logs = ROOT / "agent" / "logs"
+            logs.mkdir(exist_ok=True)
+            self.log_path = logs / f"session-{datetime.now():%Y%m%d-%H%M%S}.jsonl"
+            self.system = self._system_prompt()
+            self._reset_question_state()
+        except BaseException:
+            # A sign-in that fails halfway (Aura unreachable, unknown employee, ...) must not leave the store open:
+            # relate allows one connection per store, and nothing else could close this one ("storage locked").
+            if self.aura is not None:
+                try:
+                    self.aura.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            self.kb.close()
+            raise
 
     def _setup_tools(self):
         """Tools are offered by role: everyone can ask; governed actions only for the roles that may take them.
@@ -225,6 +269,7 @@ class Session:
         self.searched = False
         self.ok_new_queries: set[str] = set()   # new Cypher that ran without error for this question
         self.saved = False
+        self.ran: list[str] = []   # what ran successfully for this question, kept for follow-ups (see _compact)
 
     def log(self, **event):
         event["ts"] = datetime.now().isoformat(timespec="seconds")
@@ -271,8 +316,11 @@ class Session:
         if "error" not in result:
             if template and self.kb.get_template(template):
                 self.kb.record_use(self.interaction_id, template)
+                params = f" with {json.dumps(args['params'], default=str)}" if args.get("params") else ""
+                self.ran.append(f"template {template}{params}")
             else:
                 self.ok_new_queries.add(_norm(args["cypher"]))
+                self.ran.append("new query: " + _norm(args["cypher"])[:MAX_CYPHER_KEPT])
         if "rows" in result and len(result["rows"]) > MAX_ROWS_TO_MODEL:
             result["note"] = f"Showing the first {MAX_ROWS_TO_MODEL} of {result['row_count']} rows."
             result["rows"] = result["rows"][:MAX_ROWS_TO_MODEL]
@@ -290,11 +338,12 @@ class Session:
         print(f"\n  >>> Save this query to the template library?\n      Title: {args['title']}"
               f"\n      {args['description']}\n      " + cypher.strip().replace("\n", "\n      "))
         if not self.confirm("      Save it? [y/N] "):
-            return {"refused": "The user chose not to save it. Nothing was written."}
+            return {"refused": "The user chose not to save it. Nothing was written.",
+                    "next": AFTER_SAVE.format("was not saved, at the user's choice")}
         saved = self.kb.save_template(self.interaction_id, args["title"], args["description"], cypher,
                                       self.employee_id, self.current_question)
         self.saved = True
-        return {"saved": saved}
+        return {"saved": saved, "next": AFTER_SAVE.format(f"was saved as template '{saved['name']}'")}
 
     def what_if(self, args: dict) -> dict:
         limits = tuple(float(args[k]) for k in ("l1Limit", "l2Limit", "l3Limit"))
@@ -340,6 +389,7 @@ class Session:
     def ask(self, question: str) -> str:
         self._reset_question_state()
         self.current_question = question
+        start = len(self.messages)
         self.interaction_id = self.kb.start_interaction(question, self.employee_id, self.model)
         self.messages.append({"role": "user", "content": question})
         self.log(event="question", text=question, interaction=self.interaction_id)
@@ -347,7 +397,8 @@ class Session:
         answer = "I stopped after too many steps without an answer. Try narrowing the question."
         for _ in range(12):   # tool-use rounds per question
             response = self.client.messages.create(
-                model=self.model, max_tokens=4096, system=self.system, tools=self.tools, messages=self.messages)
+                model=self.model, max_tokens=4096, system=self.system, tools=self.tools,
+                messages=_cached(self.messages))
             usage["model_calls"] += 1
             for k, v in response.usage.model_dump().items():
                 if isinstance(v, (int, float)):
@@ -366,12 +417,24 @@ class Session:
                          output_preview=json.dumps(output, default=str)[:2000])
                 print(f"  [{block.name}] {self._brief(block.name, block.input, output)}")
                 results.append({"type": "tool_result", "tool_use_id": block.id,
-                                "content": json.dumps(output, default=str),
+                                "content": json.dumps(_for_model(output), default=str, separators=(",", ":")),
                                 "is_error": "error" in output})
             self.messages.append({"role": "user", "content": results})
+        self._compact(start, question, answer)
         self.kb.finish_interaction(self.interaction_id, answer, usage, len(self.ok_new_queries))
         self.log(event="answer", text=answer, usage=usage, interaction=self.interaction_id)
         return answer
+
+    def _compact(self, start: int, question: str, answer: str):
+        """Once a question is answered, keep only the question, the answer and what ran.
+
+        The tool calls and their results (search hits with full Cypher, up to MAX_ROWS_TO_MODEL rows per query) were
+        only needed while answering; re-sent with every later question they made each model call grow with the
+        session. The answer keeps the numbers, and the note keeps the template or query, so follow-ups such as "and
+        for last week?" still work (each new question searches the library again anyway)."""
+        note = ("\n\n[For follow-ups. Ran: " + "; ".join(self.ran) + "]") if self.ran else ""
+        self.messages[start:] = [{"role": "user", "content": question},
+                                 {"role": "assistant", "content": (answer or "(no answer)") + note}]
 
     @staticmethod
     def _brief(name, args, output):
